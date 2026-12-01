@@ -11,7 +11,7 @@ from app.models.revision_input import RevisionInput
 from app.models.revision_result import RevisionResult
 from app.services.base_link_service import resolve_base_link
 from app.services.calculation_service import calculate_composite, calculate_single
-from app.services.report_service import generate_report
+from app.services.report_service import env, generate_report
 from app.services.revision_calculation_v2 import (
     calculate_multi_component_revision,
     calculate_price_revision,
@@ -208,3 +208,11 @@ def test_markdown_report_uses_italian_format(db):
     assert "€ 4.000,00" in md
     assert "150000.00" not in md
     assert "4000.00" not in md
+
+
+def test_report_template_escapes_untrusted_values():
+    template = env.from_string("{{ value }}")
+    rendered = template.render(value="<script>alert(1)</script>")
+
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
+    assert "<script>" not in rendered

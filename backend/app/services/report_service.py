@@ -18,7 +18,7 @@ from app.models.wizard_answer import WizardAnswer
 from app.utils.format_it import format_it_currency, format_it_number
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "reporting" / "templates"
-env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)))
+env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)), autoescape=True)
 env.filters["it_num"] = lambda v, decimals=2, trim=False: format_it_number(
     v, decimals=decimals, trim_trailing_zeros=trim
 )
