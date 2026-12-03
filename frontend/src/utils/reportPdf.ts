@@ -183,7 +183,17 @@ function renderAmounts(d: AnyRecord): AnyRecord[] {
     pair('Importo Contratto', d.contract_amount ? eur(d.contract_amount) : 'N/A'),
     pair('Importo Assoggettabile', d.revisable_amount ? eur(d.revisable_amount) : 'N/A'),
     pair('Periodo Base (Aggiudicazione)', d.base_period ? itDate(d.base_period) : 'N/A'),
-    pair('Periodo Confronto (Rilevazione)', d.comparison_period ? itDate(d.comparison_period) : 'N/A'),
+    pair(
+      'Periodo Confronto (Rilevazione)',
+      (() => {
+        const mFrom = typeof d.base_period === 'string' ? d.base_period.match(/^(\d{4})-(\d{2})/) : null;
+        const mTo = typeof d.comparison_period === 'string' ? d.comparison_period.match(/^(\d{4})-(\d{2})/) : null;
+        if (mFrom && mTo) {
+          return `dal ${mFrom[2]}/${mFrom[1]} al ${mTo[2]}/${mTo[1]} (rilevazione ${itDate(d.comparison_period)})`;
+        }
+        return d.comparison_period ? itDate(d.comparison_period) : 'N/A';
+      })(),
+    ),
   ];
   if (d.stipulation_date) cols.push(pair('Data stipula', itDate(d.stipulation_date)));
   if (d.execution_start_date) cols.push(pair('Data avvio esecuzione', itDate(d.execution_start_date)));

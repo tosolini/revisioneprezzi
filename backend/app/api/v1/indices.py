@@ -947,18 +947,16 @@ def _execute_sdmx_import(
     }
 
 
-def _run_sdmx_import_job(
+def _execute_sdmx_with_ppi_upgrade(
     url: str,
     dataflow_id: str,
     key_part: str,
+    db: Session,
     end_period_strategy: str | None = None,
     start_period_strategy: str | None = None,
+    query_id: str | None = None,
 ) -> dict:
-    """Runner del job: sessione DB propria (il thread non ha quella della
-    richiesta) e errori HTTP trasformati in messaggio per l'utente."""
-    from app.core.database import SessionLocal
-
-    db = SessionLocal()
+    """Esegue _execute_sdmx_import con auto-upgrade su HTTP 422 per PPI legacy a 3 dimensioni."""
     try:
         return _execute_sdmx_import(
             url,
@@ -967,6 +965,84 @@ def _run_sdmx_import_job(
             db,
             end_period_strategy=end_period_strategy,
             start_period_strategy=start_period_strategy,
+        )
+    except HTTPException as e:
+        if (
+            e.status_code == 422
+            and dataflow_id == "145_360_DF_DCSC_PREZZPIND_1_4"
+            and len(key_part.split(".")) == 3
+        ):
+            parts = key_part.split(".")
+            market = "D"
+            if query_id:
+                try:
+                    q_row = (
+                        db.query(IndexImportQuery)
+                        .filter(IndexImportQuery.id == uuid.UUID(query_id))
+                        .first()
+                    )
+                    if q_row:
+                        linked = (
+                            db.query(IndexImportQuerySeries)
+                            .filter(IndexImportQuerySeries.query_id == q_row.id)
+                            .all()
+                        )
+                        for lnk in linked:
+                            for mkt in ("_D", "_E", "_T"):
+                                if lnk.series_id.endswith(mkt):
+                                    market = mkt[1:]
+                                    break
+                except Exception:
+                    pass
+            ext_key = f"{parts[0]}.{parts[1]}.IND_PRIC_2021.N.{market}.{parts[2]}"
+            ext_url = url.replace(f"/{key_part}/", f"/{ext_key}/", 1)
+            res = _execute_sdmx_import(
+                ext_url,
+                dataflow_id,
+                ext_key,
+                db,
+                end_period_strategy=end_period_strategy,
+                start_period_strategy=start_period_strategy,
+            )
+            if query_id:
+                try:
+                    q_row = (
+                        db.query(IndexImportQuery)
+                        .filter(IndexImportQuery.id == uuid.UUID(query_id))
+                        .first()
+                    )
+                    if q_row:
+                        q_row.url = q_row.url.replace(f"/{key_part}/", f"/{ext_key}/", 1)
+                        q_row.key_part = ext_key
+                        db.commit()
+                except Exception:
+                    db.rollback()
+            return res
+        raise
+
+
+def _run_sdmx_import_job(
+    url: str,
+    dataflow_id: str,
+    key_part: str,
+    end_period_strategy: str | None = None,
+    start_period_strategy: str | None = None,
+    query_id: str | None = None,
+) -> dict:
+    """Runner del job: sessione DB propria (il thread non ha quella della
+    richiesta) e errori HTTP trasformati in messaggio per l'utente."""
+    from app.core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        return _execute_sdmx_with_ppi_upgrade(
+            url,
+            dataflow_id,
+            key_part,
+            db,
+            end_period_strategy=end_period_strategy,
+            start_period_strategy=start_period_strategy,
+            query_id=query_id,
         )
     except HTTPException as e:
         if isinstance(e.detail, dict):
@@ -1133,6 +1209,7 @@ def run_saved_query(query_id: str, db: Session = Depends(get_db)):
             key_part,
             end_period_strategy=end_strategy,
             start_period_strategy=start_strategy,
+            query_id=query_id,
         ),
     )
     return {
@@ -1142,6 +1219,269 @@ def run_saved_query(query_id: str, db: Session = Depends(get_db)):
         "original_url": url,
         "resolved_meta": meta,
     }
+
+
+class SavedQueryBatchRun(BaseModel):
+    query_ids: list[str]
+
+
+@router.post("/saved-queries/run-batch", status_code=202)
+def run_saved_queries_batch(payload: SavedQueryBatchRun):
+    """Esegue in coda sequenziale più query salvate rispettando il rate limit ISTAT (max 3/min)."""
+    import threading
+
+    unique_ids: list[str] = []
+    seen: set[str] = set()
+    for qid in payload.query_ids:
+        q_str = str(qid).strip()
+        if q_str and q_str not in seen:
+            seen.add(q_str)
+            unique_ids.append(q_str)
+    if not unique_ids:
+        raise HTTPException(400, "Nessuna query_id fornita")
+    if len(unique_ids) > 500:
+        raise HTTPException(400, "Massimo 500 query per batch")
+
+    ready_ev = threading.Event()
+    job_id_box: list[str] = []
+
+    def _run_batch() -> dict:
+        from app.core.database import SessionLocal
+
+        ready_ev.wait(timeout=5.0)
+        jid = job_id_box[0] if job_id_box else ""
+        db = SessionLocal()
+        succeeded = 0
+        failed = 0
+        total_added = 0
+        total_updated = 0
+        errors: list[dict] = []
+        try:
+            for idx, qid in enumerate(unique_ids):
+                try:
+                    q_uuid = uuid.UUID(qid)
+                    q = db.query(IndexImportQuery).filter(IndexImportQuery.id == q_uuid).first()
+                    if not q:
+                        raise ValueError("query non trovata")
+                    url, dataflow_id, key_part = _validate_sdmx_url(q.url)
+                    end_strategy = (
+                        getattr(q, "end_period_strategy", "last_month_end") or "last_month_end"
+                    )
+                    start_strategy = getattr(q, "start_period_strategy", "fixed") or "fixed"
+                    try:
+                        resolved_url, _ = resolve_sdmx_url_dates_both(
+                            url, end_strategy, start_strategy
+                        )
+                    except Exception:
+                        resolved_url = url
+                    res = _execute_sdmx_with_ppi_upgrade(
+                        resolved_url,
+                        dataflow_id,
+                        key_part,
+                        db,
+                        end_period_strategy=end_strategy,
+                        start_period_strategy=start_strategy,
+                        query_id=qid,
+                    )
+                    details = res.get("details") if isinstance(res, dict) else {}
+                    added = int((details or {}).get("added", 0) or 0)
+                    updated = int((details or {}).get("updated", 0) or 0)
+
+                    # Fallback automatico PPI compatto -> esteso se nessuna osservazione trovata
+                    if (
+                        dataflow_id == "145_360_DF_DCSC_PREZZPIND_1_4"
+                        and "IND_PRIC_2021" not in key_part
+                        and added == 0
+                        and updated == 0
+                    ):
+                        parts = key_part.split(".")
+                        if len(parts) == 3:
+                            ext_key = f"{parts[0]}.IT.IND_PRIC_2021.N.D.{parts[2]}"
+                            ext_raw = (
+                                f"https://esploradati.istat.it/SDMXWS/rest/data/"
+                                f"IT1,{dataflow_id},1.0/{ext_key}/ALL/?detail=full"
+                                f"&startPeriod=2024-01-01&dimensionAtObservation=TIME_PERIOD"
+                            )
+                            ext_norm, ext_df, ext_kp = _validate_sdmx_url(ext_raw)
+                            try:
+                                ext_resolved, _ = resolve_sdmx_url_dates_both(
+                                    ext_norm, end_strategy, start_strategy
+                                )
+                            except Exception:
+                                ext_resolved = ext_norm
+                            res_ext = _execute_sdmx_import(
+                                ext_resolved,
+                                ext_df,
+                                ext_kp,
+                                db,
+                                end_period_strategy=end_strategy,
+                                start_period_strategy=start_strategy,
+                            )
+                            ext_det = res_ext.get("details") if isinstance(res_ext, dict) else {}
+                            ext_added = int((ext_det or {}).get("added", 0) or 0)
+                            ext_updated = int((ext_det or {}).get("updated", 0) or 0)
+                            if ext_added > 0 or ext_updated > 0:
+                                q.url = ext_norm
+                                q.key_part = ext_kp
+                                db.commit()
+                                added += ext_added
+                                updated += ext_updated
+
+                    total_added += added
+                    total_updated += updated
+                    succeeded += 1
+                except Exception as exc:
+                    failed += 1
+                    err_msg = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                    errors.append({"query_id": qid, "error": str(err_msg)})
+                if jid:
+                    sdmx_import_jobs.set_progress(
+                        jid,
+                        {
+                            "done": idx + 1,
+                            "total": len(unique_ids),
+                            "succeeded": succeeded,
+                            "failed": failed,
+                            "added": total_added,
+                            "updated": total_updated,
+                        },
+                    )
+            return {
+                "total": len(unique_ids),
+                "succeeded": succeeded,
+                "failed": failed,
+                "added": total_added,
+                "updated": total_updated,
+                "errors": errors[:20],
+            }
+        finally:
+            db.close()
+
+    job = sdmx_import_jobs.submit(url=f"batch:{len(unique_ids)}", runner=_run_batch)
+    job_id_box.append(job["id"])
+    ready_ev.set()
+    return {"job_id": job["id"], "status": job["status"], "total": len(unique_ids)}
+
+
+class SavedQuerySampleTest(BaseModel):
+    query_ids: list[str]
+    sample_size: int = 3
+
+
+@router.post("/saved-queries/test-sample", status_code=202)
+def test_saved_queries_sample(payload: SavedQuerySampleTest):
+    """Testa a campione fino a 3 query salvate contro ISTAT (solo status HTTP).
+
+    Rispetta il rate limit (max 3 query/minuto tramite _wait_rate_slot).
+    """
+    import threading
+
+    limit = max(1, min(3, int(payload.sample_size or 3)))
+    sample_ids: list[str] = []
+    seen: set[str] = set()
+    for qid in payload.query_ids:
+        q_str = str(qid).strip()
+        if q_str and q_str not in seen:
+            seen.add(q_str)
+            sample_ids.append(q_str)
+            if len(sample_ids) >= limit:
+                break
+    if not sample_ids:
+        raise HTTPException(400, "Nessuna query_id fornita")
+
+    ready_ev = threading.Event()
+    job_id_box: list[str] = []
+
+    def _run_sample() -> dict:
+        from app.core.database import SessionLocal
+
+        ready_ev.wait(timeout=5.0)
+        jid = job_id_box[0] if job_id_box else ""
+        db = SessionLocal()
+        results: list[dict] = []
+        ok_count = 0
+        error_count = 0
+        try:
+            timeout = httpx.Timeout(30.0, connect=15.0)
+            with httpx.Client(timeout=timeout, follow_redirects=True) as http_client:
+                for idx, qid in enumerate(sample_ids):
+                    entry: dict = {
+                        "query_id": qid,
+                        "dataflow_id": None,
+                        "key_part": None,
+                        "url": None,
+                        "status_code": None,
+                        "ok": False,
+                        "detail": "",
+                    }
+                    try:
+                        q_uuid = uuid.UUID(qid)
+                        q = db.query(IndexImportQuery).filter(IndexImportQuery.id == q_uuid).first()
+                        if not q:
+                            raise ValueError("query non trovata")
+                        url, dataflow_id, key_part = _validate_sdmx_url(q.url)
+                        end_strategy = (
+                            getattr(q, "end_period_strategy", "last_month_end") or "last_month_end"
+                        )
+                        start_strategy = getattr(q, "start_period_strategy", "fixed") or "fixed"
+                        try:
+                            resolved_url, _ = resolve_sdmx_url_dates_both(
+                                url, end_strategy, start_strategy
+                            )
+                        except Exception:
+                            resolved_url = url
+                        entry["dataflow_id"] = dataflow_id
+                        entry["key_part"] = key_part
+                        entry["url"] = resolved_url
+
+                        _wait_rate_slot(max_wait=45.0)
+                        resp = http_client.get(
+                            resolved_url,
+                            headers={"Accept": "text/csv, */*"},
+                        )
+                        entry["status_code"] = resp.status_code
+                        lines = [ln for ln in (resp.text or "").splitlines() if ln.strip()]
+                        data_rows = max(0, len(lines) - 1) if resp.status_code == 200 else 0
+                        if resp.status_code == 200 and data_rows > 0:
+                            entry["ok"] = True
+                            entry["detail"] = f"HTTP 200 OK ({data_rows} osservazioni)"
+                            ok_count += 1
+                        elif resp.status_code == 200:
+                            entry["ok"] = False
+                            entry["detail"] = "HTTP 200 ma nessuna osservazione restituita"
+                            error_count += 1
+                        else:
+                            entry["ok"] = False
+                            entry["detail"] = f"HTTP {resp.status_code}"
+                            error_count += 1
+                    except Exception as exc:
+                        err_msg = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                        entry["detail"] = str(err_msg)
+                        error_count += 1
+                    results.append(entry)
+                    if jid:
+                        sdmx_import_jobs.set_progress(
+                            jid,
+                            {
+                                "done": idx + 1,
+                                "total": len(sample_ids),
+                                "ok_count": ok_count,
+                                "error_count": error_count,
+                            },
+                        )
+            return {
+                "total": len(sample_ids),
+                "ok_count": ok_count,
+                "error_count": error_count,
+                "results": results,
+            }
+        finally:
+            db.close()
+
+    job = sdmx_import_jobs.submit(url=f"sample:{len(sample_ids)}", runner=_run_sample)
+    job_id_box.append(job["id"])
+    ready_ev.set()
+    return {"job_id": job["id"], "status": job["status"], "total": len(sample_ids)}
 
 
 @router.put("/saved-queries/{query_id}")
@@ -1201,12 +1541,12 @@ def list_groups(db: Session = Depends(get_db)):
 
 @router.get("/by-group/{classification_ref}")
 def get_by_group(classification_ref: str, db: Session = Depends(get_db)):
-    series_list = (
-        db.query(IndexSeries)
-        .filter(IndexSeries.classification_ref == classification_ref)
-        .order_by(IndexSeries.id)
-        .all()
-    )
+    q = db.query(IndexSeries)
+    if classification_ref == "altro":
+        q = q.filter(IndexSeries.classification_ref.is_(None))
+    else:
+        q = q.filter(IndexSeries.classification_ref == classification_ref)
+    series_list = q.order_by(IndexSeries.id).all()
     saved_by_series = _latest_saved_queries(db, [s.id for s in series_list])
     ateco_labels = _ateco_labels_for_wages(db, series_list)
     ecoicop_labels = _ecoicop_labels_for_series(db, series_list)
@@ -1227,6 +1567,7 @@ def get_by_group(classification_ref: str, db: Session = Depends(get_db)):
                 "classification_ref": s.classification_ref,
                 "observation_count": len(obs),
                 "saved_query": _saved_query_payload(saved_by_series.get(s.id)),
+                "sdmx_mappable": sdmx_backfill.build_sdmx_url(s) is not None,
                 "ateco_label": ateco_labels.get(s.id),
                 "ecoicop_label": ecoicop_labels.get(s.id),
                 "observations": [
@@ -1256,8 +1597,8 @@ def backfill_sdmx_queries(
     Solo scrittura query (nessun fetch SDMX, nessun rate-limit). Idempotente.
     Ritorna total/backfilled/skipped/dry_run/overwrite.
     """
-    # valida classification_ref se fornito
-    if classification_ref is not None:
+    # valida classification_ref se fornito ("altro" mappa a classification_ref IS NULL)
+    if classification_ref is not None and classification_ref != "altro":
         try:
             configs = _load_dataflow_configs()
             allowed = {c.get("group_key") for c in configs if c.get("group_key")}
@@ -1284,7 +1625,9 @@ def backfill_sdmx_queries(
             pass
 
     q = db.query(IndexSeries)
-    if classification_ref:
+    if classification_ref == "altro":
+        q = q.filter(IndexSeries.classification_ref.is_(None))
+    elif classification_ref:
         q = q.filter(IndexSeries.classification_ref == classification_ref)
     series_list = q.order_by(IndexSeries.id).all()
     total = len(series_list)
@@ -1293,6 +1636,7 @@ def backfill_sdmx_queries(
             "total": 0,
             "backfilled": 0,
             "skipped": [],
+            "query_ids": [],
             "dry_run": dry_run,
             "overwrite": overwrite,
         }
@@ -1360,6 +1704,7 @@ def backfill_sdmx_queries(
         else:
             g["series_ids"].append(s.id)
 
+    saved_query_ids: list[str] = []
     if not dry_run:
         from app.models.index_import_query import IndexImportQuery, IndexImportQuerySeries
 
@@ -1383,11 +1728,15 @@ def backfill_sdmx_queries(
                         .all()
                     }
                     combined = list(existing_ids.union(set(grp["series_ids"])))
-                    _save_import_query(db, norm_url, grp["dataflow_id"], grp["key_part"], combined)
+                    saved_q = _save_import_query(
+                        db, norm_url, grp["dataflow_id"], grp["key_part"], combined
+                    )
                 else:
-                    _save_import_query(
+                    saved_q = _save_import_query(
                         db, norm_url, grp["dataflow_id"], grp["key_part"], grp["series_ids"]
                     )
+                if saved_q is not None and str(saved_q.id) not in saved_query_ids:
+                    saved_query_ids.append(str(saved_q.id))
                 backfilled += len(grp["series_ids"])
             except Exception as e:
                 db.rollback()
@@ -1423,6 +1772,7 @@ def backfill_sdmx_queries(
         "total": total,
         "backfilled": backfilled,
         "skipped": skipped,
+        "query_ids": saved_query_ids,
         "dry_run": dry_run,
         "overwrite": overwrite,
     }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { api, ReportResponse } from '../api/client'
 import ReportV2View, { ReportData } from '../components/ReportV2View'
-import { cycleStatusLabel } from '../components/utils'
+import RevisionCyclesPanel, { RevisionCycleItem } from '../components/RevisionCyclesPanel'
 import { printArea } from '../utils/printReport'
 
 export default function ReportView() {
@@ -11,16 +11,9 @@ export default function ReportView() {
   const [report, setReport] = useState<ReportResponse | null>(null)
   const [reportData, setReportData] = useState<Record<string, unknown> | null>(null)
   const [planData, setPlanData] = useState<any>(null)
-  const [cycles, setCycles] = useState<any[]>([])
+  const [cycles, setCycles] = useState<RevisionCycleItem[]>([])
   const [selectedCycleId, setSelectedCycleId] = useState<string>('')
   const [cycleAmount, setCycleAmount] = useState<number>(0)
-  const [cycleBusy, setCycleBusy] = useState(false)
-  const [approveModalOpen, setApproveModalOpen] = useState(false)
-  const [approveName, setApproveName] = useState('')
-  const [reopenModalOpen, setReopenModalOpen] = useState(false)
-  const [reopenMotivation, setReopenMotivation] = useState('')
-  const [recalcModalOpen, setRecalcModalOpen] = useState(false)
-  const [recalcResult, setRecalcResult] = useState<{ calculated: number; waiting: number; skipped: number } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [pdfState, setPdfState] = useState<{ status: 'idle' | 'loading' | 'error'; message?: string }>({ status: 'idle' })
@@ -146,111 +139,26 @@ export default function ReportView() {
         </p>
       )}
 
-      {planData && cycles.length > 0 && (
-        <div className="no-print" style={{ marginTop: 24, padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <div style={{ fontWeight: 600, fontSize: 13 }}>Cicli di revisione ({planData.frequency})</div>
-            <button
-              disabled={cycleBusy}
-              onClick={async () => {
-                setCycleBusy(true)
-                try {
-                  const res = await fetch(`/api/v1/cases/${id}/cycles/recalculate-all`, {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ amount: cycleAmount || undefined }),
-                  })
-                  const j = await res.json()
-                  if (!res.ok) throw new Error(j.detail || 'Errore')
-                  setRecalcResult({ calculated: j.calculated, waiting: j.waiting, skipped: j.skipped })
-                  setRecalcModalOpen(true)
-                  await loadCycles()
-                } catch (e) {
-                  setError(e instanceof Error ? e.message : 'Errore')
-                } finally {
-                  setCycleBusy(false)
-                }
-              }}
-              style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', cursor: 'pointer', fontSize: 12, fontWeight: 600, opacity: cycleBusy ? 0.6 : 1 }}
-            >Calcola tutti i cicli disponibili</button>
-          </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-            <select
-              value={selectedCycleId}
-              onChange={async e => {
-                const c = cycles.find((x: any) => x.id === e.target.value)
-                setSelectedCycleId(e.target.value)
-                setCycleAmount(c?.amount != null ? c.amount : cycleAmount)
-                try {
-                  const rr = await fetch(`/api/v1/report/v2/cases/${id}?cycle=${e.target.value}`)
-                  if (rr.ok) setReportData(await rr.json())
-                } catch { /* ignore */ }
-              }}
-              style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
-            >
-              {cycles.map((c: any) => (
-                <option key={c.id} value={c.id}>#{c.sequence_no} — {c.comparison_period?.slice(0,7)} ({cycleStatusLabel(c.status)})</option>
-              ))}
-            </select>
-            {(() => {
-              const c = cycles.find((x: any) => x.id === selectedCycleId)
-              if (!c) return null
-              return (
-                <>
-                  <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Stato: <strong>{cycleStatusLabel(c.status)}</strong></span>
-                  {c.status !== 'approved' && (
-                    <>
-                      <label style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Importo periodo €</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        value={cycleAmount || ''}
-                        onChange={e => setCycleAmount(parseFloat(e.target.value) || 0)}
-                        style={{ width: 120, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
-                      />
-                      <button
-                        disabled={cycleBusy}
-                        onClick={async () => {
-                          setCycleBusy(true)
-                          try {
-                            const res = await fetch(`/api/v1/cases/${id}/cycles/${selectedCycleId}/calculate`, {
-                              method: 'POST', headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ amount: cycleAmount }),
-                            })
-                            const j = await res.json()
-                            if (!res.ok) throw new Error(j.detail || 'Errore calcolo')
-                            await loadCycles()
-                            const rr = await fetch(`/api/v1/report/v2/cases/${id}?cycle=${selectedCycleId}`)
-                            if (rr.ok) setReportData(await rr.json())
-                          } catch (e) {
-                            setError(e instanceof Error ? e.message : 'Errore')
-                          } finally {
-                            setCycleBusy(false)
-                          }
-                        }}
-                        style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--color-primary)', color: 'var(--color-primary-text)', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600, opacity: cycleBusy ? 0.6 : 1 }}
-                      >Calcola</button>
-                    </>
-                  )}
-                  {c.status === 'calculated' && (
-                    <button
-                      disabled={cycleBusy}
-                      onClick={() => { setApproveName(''); setApproveModalOpen(true) }}
-                      style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--color-bg-success)', color: 'var(--color-text-success)', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
-                    >Approva</button>
-                  )}
-                  {c.status === 'approved' && (
-                    <button
-                      disabled={cycleBusy}
-                      onClick={() => { setReopenMotivation(''); setReopenModalOpen(true) }}
-                      style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--color-bg-card)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
-                    >Riapri</button>
-                  )}
-                </>
-              )
-            })()}
-          </div>
-        </div>
+      {id && planData && cycles.length > 0 && (
+        <RevisionCyclesPanel
+          caseId={id}
+          planData={planData}
+          cycles={cycles}
+          selectedCycleId={selectedCycleId}
+          onSelectCycle={async c => {
+            setSelectedCycleId(c.id)
+            setCycleAmount(c.amount != null ? c.amount : cycleAmount)
+            try {
+              const rr = await fetch(`/api/v1/report/v2/cases/${id}?cycle=${c.id}`)
+              if (rr.ok) setReportData(await rr.json())
+            } catch { /* ignore */ }
+          }}
+          cycleAmount={cycleAmount}
+          onChangeCycleAmount={setCycleAmount}
+          onCyclesUpdated={loadCycles}
+          onReportUpdated={setReportData}
+          onError={setError}
+        />
       )}
 
       <div
@@ -344,91 +252,6 @@ export default function ReportView() {
           </button>
         </div>
       </div>
-
-      {approveModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div style={{ background: 'var(--color-bg-card)', padding: 24, borderRadius: 12, width: 360, boxShadow: '0 4px 20px var(--color-shadow)' }}>
-            <h3 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 700 }}>Approva ciclo</h3>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 4 }}>Approvato da</label>
-            <input
-              autoFocus
-              value={approveName}
-              onChange={e => setApproveName(e.target.value)}
-              style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', boxSizing: 'border-box' }}
-            />
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
-              <button onClick={() => setApproveModalOpen(false)} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', cursor: 'pointer' }}>Annulla</button>
-              <button
-                disabled={!approveName.trim() || cycleBusy}
-                onClick={async () => {
-                  setCycleBusy(true)
-                  try {
-                    await fetch(`/api/v1/cases/${id}/cycles/${selectedCycleId}/approve`, {
-                      method: 'POST', headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ approved_by: approveName.trim() }),
-                    })
-                    setApproveModalOpen(false)
-                    await loadCycles()
-                  } catch (e) { setError(e instanceof Error ? e.message : 'Errore') }
-                  finally { setCycleBusy(false) }
-                }}
-                style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--color-bg-success)', color: 'var(--color-text-success)', border: 'none', cursor: 'pointer', fontWeight: 600, opacity: (!approveName.trim() || cycleBusy) ? 0.6 : 1 }}
-              >Approva</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {reopenModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div style={{ background: 'var(--color-bg-card)', padding: 24, borderRadius: 12, width: 400, boxShadow: '0 4px 20px var(--color-shadow)' }}>
-            <h3 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 700 }}>Riapri ciclo</h3>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 4 }}>Motivazione</label>
-            <textarea
-              autoFocus
-              value={reopenMotivation}
-              onChange={e => setReopenMotivation(e.target.value)}
-              rows={3}
-              style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', boxSizing: 'border-box' }}
-            />
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
-              <button onClick={() => setReopenModalOpen(false)} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', cursor: 'pointer' }}>Annulla</button>
-              <button
-                disabled={!reopenMotivation.trim() || cycleBusy}
-                onClick={async () => {
-                  setCycleBusy(true)
-                  try {
-                    await fetch(`/api/v1/cases/${id}/cycles/${selectedCycleId}/reopen`, {
-                      method: 'POST', headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ motivation: reopenMotivation.trim() }),
-                    })
-                    setReopenModalOpen(false)
-                    await loadCycles()
-                  } catch (e) { setError(e instanceof Error ? e.message : 'Errore') }
-                  finally { setCycleBusy(false) }
-                }}
-                style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--color-bg-card)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)', cursor: 'pointer', fontWeight: 600, opacity: (!reopenMotivation.trim() || cycleBusy) ? 0.6 : 1 }}
-              >Riapri</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {recalcModalOpen && recalcResult && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div style={{ background: 'var(--color-bg-card)', padding: 24, borderRadius: 12, width: 360, boxShadow: '0 4px 20px var(--color-shadow)' }}>
-            <h3 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 700 }}>Ricalcolo complessivo</h3>
-            <ul style={{ margin: '0 0 16px', paddingLeft: 18, fontSize: 13, color: 'var(--color-text-primary)' }}>
-              <li>Cicli calcolati: <strong>{recalcResult.calculated}</strong></li>
-              <li>In attesa dati: <strong>{recalcResult.waiting}</strong></li>
-              <li>Saltati: <strong>{recalcResult.skipped}</strong></li>
-            </ul>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button onClick={() => setRecalcModalOpen(false)} style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--color-primary)', color: 'var(--color-primary-text)', border: 'none', cursor: 'pointer', fontWeight: 600 }}>OK</button>
-            </div>
-          </div>
-        </div>
-      )}
 
     </div>
   )

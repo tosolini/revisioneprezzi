@@ -1,4 +1,4 @@
-Il programma per effettuare i calcoli necessita di una serie di dati pre-impostati. Molti di questi sono statici, o abbastanza statici come il Catalogo CPV, Catalogo ATECO, Tabelle TOL. Al contrario gli Indici ISTAT subiscono continuamente aggiornamenti e vanno aggiornati.
+Il processo per effettuare i calcoli necessita di una serie di dati pre-impostati. Molti di questi sono statici, o abbastanza statici come il Catalogo CPV, Catalogo ATECO, Tabelle TOL. Al contrario gli Indici ISTAT necessitano continuamente di aggiornamenti per far funzionare correttamente il programma.
 
 Prima di procedere alla creazione di una pratica è bene verificare che gli Indici ISTAT in vostro possesso 1) esistano nel database, e 2) abbiano una “Query SDMX” attiva. 
 
@@ -6,8 +6,7 @@ Le query sono delle voci di richiamo all’interno di ISTAT che permettono di pr
 
 La Query viene salvata la prima volta, e poi riutilizzata dalla macchina per le volte successive, ovvero quando sarà necessario reperire gli indici aggiornati.
 
-Per procedere al controllo: andare nella voce di menu (in alto barra nera) **“Indici ISTAT”**. Nel primo blocco compariranno le 4 macro-sezioni relative alle tabelle D2/D3 della legge 36/2023. Poco sotto un motore di
-ricerca, possiamo cercare per codice o per nome descrittivo
+Per procedere al controllo: andare nella voce di menu (in alto barra nera) **“Indici ISTAT”**. Nel primo blocco compariranno le 4 macro-sezioni relative alle tabelle D2/D3 della legge 36/2023. Poco sotto un motore di ricerca, possiamo cercare per codice o per nome descrittivo
 
 ![](screenshots/sdmx-1.png)
 
@@ -15,19 +14,21 @@ Se il risultato mostra una Icona **“sdmx”** significa che è già presente u
 
 Il pulsante con la matita permette di modificare la base temporale.  Ovvero per default vengono aggiornati i dati fino al mese precedente, se sono disponibili. Mentre la base di partenza, cioè la data di inizio, è quella impostata al tempo del salvataggio della Query stessa. Tramite questa funzione è possibile espandere questo parametro.
 
-Come si vede dall’immagine qui sotto, possiamo vedere la Query per esteso, e poco sotto la strategia, ovvero la data fine del periodo dei dati (tipicamente il mese precedente) e la strategia opposta, ovvero per l’inizio di cattura dei dati. Una volta salvato, è necessario poi premere il tasto aggiorna visto in precedenza per rendere effettive le modifiche.
+Dall’immagine qui sotto, possiamo vedere la Query per esteso, e poco sotto la strategia, ovvero la data fine del periodo dei dati (tipicamente il mese precedente) e la strategia opposta, ovvero per l’inizio di cattura dei dati. Una volta salvato, è necessario poi premere il tasto aggiorna visto in precedenza per rendere effettive le modifiche.
 
 ![](screenshots/sdmx-2.png)
 
 ## Cosa succede se non è presente la Query?
 
-Dobbiamo reperirla andando a filtrare opportunamente la base dati di Istat. In alto, come anticipato, ci sono quattro macrosezioni, che corrispondono agli indici delle **tabelle D2 e D3**. Dentro ognuna di esse è presente il pulsante **“Apri EsploraDati”**, il quale ci aprirà una nuova finestra del browser portandoci dentro il database di Istat nella macro-sezione di riferimento.
+Dobbiamo reperirla andando a filtrare opportunamente la base dati di Istat. In alto, come anticipato, ci sono quattro sezioni, che corrispondono agli indici delle **tabelle D2 e D3**. Dentro ognuna di esse è presente il pulsante **“Apri EsploraDati”**, il quale ci aprirà una nuova finestra del browser portandoci dentro il database di Istat nella macro-sezione di riferimento corretta.
 
-Utilizziamo il tasto **“Selezioni”** (icona a forma di imbuto) in alto a sinistra, si apre una procedura a passi che può variare a seconda della sezione di riferimento. In linea di massima consiglio di compilarle tutte. Con maggiore attenzione  all’indice ATECO o codice ECOICOP che ci permetterà di ottenere l’indice preciso. Una volta applicati i filtri vedremo a video la tabella con i dati grezzi degli indici, sopra in alto a destra sono presenti tre tasti, il primo con il simbolo “< >” è la Query SDMX. Si veda l'immagine seguente:
+Utilizziamo il tasto **“Selezioni”** (icona a forma di imbuto) in alto a sinistra, si apre una procedura a passi che può variare a seconda della sezione di riferimento. In linea di massima consiglio di compilarle tutte. Con maggiore attenzione  all’indice ATECO o codice ECOICOP che ci permetterà di ottenere l’indice preciso. Una volta applicati i filtri vedremo a video la tabella con i dati grezzi degli indici, sopra in alto a destra sono presenti tre tasti, il primo con il simbolo “< >” è la Query SDMX.  Copiamo il codice della sezione "Query del dato" generalmente quella più in basso. Si veda l'immagine seguente:
 
 ![](screenshots/sdmx-3.png)
 
-Una volta copiata la query, torniamo a RevisionePrezzi, sempre nella pagina **“Indici ISTAT”** dove eravamo in precedenza. In alto è presente il tasto “Importa Query SDMX”, nella maschera che appare basta incollare e premere “Importa”. La macchina provvederà a scaricare i dati. A seconda della quantità richiesta potrebbe metterci anche qualche minuto.
+Una volta copiata la query, torniamo a RevisionePrezzi, sempre nella pagina **“Indici ISTAT”** dove eravamo in precedenza (e che dovrebbe essere rimasta aperta nel browser). In alto è presente il tasto “Importa Query SDMX”, nella maschera che appare basta incollare e premere “Importa”. La macchina provvederà a scaricare i dati. A seconda della quantità richiesta potrebbe metterci anche qualche minuto.
+
+Per i gruppi ISTAT standard (PPI, PPS, Retribuzioni ATECO, NIC ECOICOP 2) è inoltre disponibile il pulsante **“Popola query mancanti”**, che mostra un'anteprima delle serie predicibili e salva in DB le query SDMX mancanti senza chiamare ISTAT. Dopo il popolamento è possibile eseguire un **“Test a campione (3)”** per verificare rapidamente lo stato HTTP (`200 OK` vs errore) oppure avviare **“Verifica e scarica in coda”** nel pieno rispetto del limite ISTAT (massimo 3 query al minuto).
 
 Se abbiamo più indici richiesti dal CPV, dobbiamo ripetere la procedura per ognuno di essi. Lo scopo è di avere prima della pratica i dati più “*freschi*” possibile.
 
@@ -35,7 +36,7 @@ Se abbiamo più indici richiesti dal CPV, dobbiamo ripetere la procedura per ogn
 
 Possiamo procedere alla creazione di una nuova pratica sotto “Dashboard” e quindi tasto **“+ Nuova Pratica”**.
 
-La prima schermata chiede una serie di dati, per lo più opzionali. Se li compilate questi verranno riportati sulla scheda finale stampabile. Obbligatorio solo il “titolo della pratica”. E’ possibile anche fornire il docx o il pdf della pratica dove sono presenti il CPV, Cig, Cup eccetera, è un servizio sperimentale e potrebbe non funzionare sempre. 
+La prima schermata chiede una serie di dati, per lo più opzionali. Se li compilate questi verranno riportati sulla scheda finale stampabile. Obbligatorio solo il “titolo della pratica”. E’ possibile anche fornire il docx o il pdf della pratica dove sono presenti il CPV, Cig, Cup eccetera, è un servizio sperimentale e potrebbe non funzionare. 
 
 Nota: **Il documento caricato viene elaborato dentro la macchina e non fa uso di servizi esterni.**
 
@@ -84,7 +85,9 @@ Al passo 3 del wizard ("Importi e periodi") è presente il blocco **"Revisione r
 
 Ogni ciclo ha uno stato: **Pianificato → In attesa dati → Pronto → Calcolato → Approvato** (più **Annullato**). Il sistema crea la bozza alla scadenza; l'approvazione resta umana. Un ciclo approvato è immutabile (la riapertura richiede motivazione e viene tracciata nell'audit log).
 
-Il passo 5 del wizard e la pagina report mostrano il selettore dei cicli: è possibile calcolare un ciclo inserendo l'importo del periodo, approvarlo con il proprio nome (tramite modale), riaprirlo (con motivazione) o annullarlo. Il pulsante **"Calcola tutti i cicli disponibili"** lancia un ricalcolo complessivo di tutti i cicli con dati ISTAT definitivi presenti, mostrando il riepilogo in una modale.
+Il passo 5 del wizard e la pagina report mostrano il **pannello dei cicli di revisione**, con il riepilogo della revisione maturata, i filtri per **Tutti**, **Passati / Calcolati** e **Futuri / Pianificati**, e la tabella completa con periodo base, periodo di confronto, orizzonte, stato, variazione % e importo revisione. Cliccando su una riga si apre il report dettagliato di quel ciclo, comprensivo dell'intervallo (`dal MM/AAAA al MM/AAAA`) e della tabella **Dettaglio Calcolo Passo-Passo**.
+
+È possibile calcolare un singolo ciclo inserendo l'importo del periodo, approvarlo con il proprio nome (tramite modale), riaprirlo (con motivazione) o annullarlo. Se un ciclo è in stato **In attesa dati** e tutte le serie hanno una query SDMX registrata, è disponibile il pulsante **“Aggiorna”** che scarica i dati aggiornati da ISTAT e avvia automaticamente il ricalcolo del ciclo. Il pulsante **“Calcola tutti i cicli disponibili”** lancia invece un ricalcolo complessivo di tutti i cicli con dati ISTAT definitivi presenti, mostrando il riepilogo in una finestra modale.
 
 ### Fascicolo
 

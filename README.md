@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.2.9** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.2.3** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -47,7 +47,7 @@ Le pratiche seguono il **wizard a 5 passi**: 1. Inquadramento (tipo + riepilogo 
 
 | Layer | Tecnologia |
 |-------|-----------|
-| Backend | Python 3.14 + FastAPI + SQLAlchemy 2.0 |
+| Backend | Python 3.15 + FastAPI + SQLAlchemy 2.0 |
 | Frontend | React 19 + TypeScript + Vite |
 | Database | PostgreSQL 16 (containerizzata) |
 | Parser | Python 3.12 + python-docx + pdfplumber |
@@ -273,6 +273,15 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
 
 ## Novità nella 1.2.3
 
+- **Pannello cicli passati e futuri nel Report**: introdotto il componente condiviso `RevisionCyclesPanel` nella schermata report e allo step 5 del wizard, con riepilogo della revisione maturata, filtri (`Tutti`, `Passati / Calcolati`, `Futuri / Pianificati`), tabella completa dei cicli con stato, variazione % e importo revisione €, e selezione rapida del report per singolo ciclo.
+- **Trasparenza calcolo e intervallo nei cicli**:
+  - Ripristinato il **Dettaglio Calcolo Passo-Passo** nei report dei singoli cicli (salvataggio JSON degli `steps` in `RevisionResult.formula_detail` + fallback su `snapshot_json`).
+  - Reso esplicito l'intervallo di confronto **dal MM/AAAA al MM/AAAA** sotto *Periodo Confronto (Rilevazione)* sia nel report web che nell'export PDF.
+- **Aggiornamento ISTAT diretto dal ciclo**: sui cicli *In attesa dati* con query SDMX registrate è disponibile il pulsante **Aggiorna**, che scarica gli indici da ISTAT e avvia automaticamente il ricalcolo del ciclo.
+- **Fix "Popola query mancanti", chiave PPI e Test a campione**:
+  - Corretto il dataflow PPI (`145_360_DF_DCSC_PREZZPIND_1_4`) con chiave completa a 6 dimensioni (`M.IT.IND_PRIC_2021.N.{D|E|T}.{codice}`) e auto-upgrade su HTTP 422 delle query legacy a 3 dimensioni.
+  - Gestito il gruppo `"altro"` (`classification_ref IS NULL`), conteggio delle sole serie mappabili, anteprima `dry_run`, **Test a campione (max 3 query)** per verifica HTTP 200 e coda sequenziale rate-limited (`POST /api/v1/indices/saved-queries/run-batch`, max 3 query/minuto).
+- **Build Docker riproducibili**: `frontend/Dockerfile` aggiornato a `npm ci` su `package-lock.json` e immagini riallineate a `requirements.txt` (`pyyaml 6.0.4`, `httpx 0.29.0`).
 - **NIC base 2025**: dataflow `167_745_DF_DCSP_NIC1B2025_6` (ECOICOP 2), chiave SDMX a 5 dimensioni `M.IT.85.4.{codice}`, set nuovo dal 2026-01; rimosso il dataflow base 2015 dallo sync.
 - **Registro query SDMX**: conteggio cliccabile con elenco serie collegate e link all'indice ISTAT.
 - **CUP multipli**: campo a 255 caratteri con validazione (15 alfanumerici, normalizzazione `CUP1, CUP2`); errori 422 leggibili su tutti i campi, mai più 500 su overflow; fix salvataggio CUP/stazione/note in modifica pratica.

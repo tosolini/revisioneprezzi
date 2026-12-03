@@ -99,6 +99,11 @@ def _extract_ateco_code(s: IndexSeries) -> str | None:
         code = sid.removeprefix(_WAGES_ATECO_PREFIX)
         if code:
             return code
+    for pfx in ("ISTAT_PPI_", "ISTAT_PS_BUSINESS_", "ISTAT_NIC_ECOICOP2_", "ISTAT_NIC_"):
+        if sid.startswith(pfx):
+            code = sid.removeprefix(pfx)
+            if code:
+                return code
     return None
 
 
@@ -188,13 +193,18 @@ def build_sdmx_url(s: IndexSeries) -> str | None:
         key = f"{prefix}.IT.85.4.{code}"
     elif explorer == "TOL":
         key = f"{prefix}.IT.{code}"
-    else:  # PPI
-        key = f"{prefix}.IT.{code}"
+    else:  # PPI: 6 dimensioni FREQ.REF_AREA.DATA_TYPE.ADJUSTMENT.MARKET.NACE
+        market = "D"
+        for mkt in ("_D", "_E", "_T"):
+            if s.id.endswith(mkt):
+                market = mkt[1:]
+                break
+        key = f"{prefix}.IT.IND_PRIC_2021.N.{market}.{code}"
 
     start = "2026-01-01" if explorer == "PC" else "2024-01-01"
     return (
         f"https://esploradati.istat.it/SDMXWS/rest/data/IT1,{dataflow_id},1.0/"
-        f"{key}/ALL/?detail=full&startPeriod={start}&endPeriod=2026-03-31"
+        f"{key}/ALL/?detail=full&startPeriod={start}"
         f"&dimensionAtObservation=TIME_PERIOD"
     )
 
@@ -209,7 +219,7 @@ def _build_ppi_extended_url(s: IndexSeries, code: str) -> str | None:
     key = f"{prefix}.IT.IND_PRIC_2021.N.D.{code}"
     return (
         f"https://esploradati.istat.it/SDMXWS/rest/data/IT1,{dataflow_id},1.0/"
-        f"{key}/ALL/?detail=full&startPeriod=2024-01-01&endPeriod=2026-03-31"
+        f"{key}/ALL/?detail=full&startPeriod=2024-01-01"
         f"&dimensionAtObservation=TIME_PERIOD"
     )
 

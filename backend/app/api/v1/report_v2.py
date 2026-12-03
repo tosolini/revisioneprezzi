@@ -241,10 +241,38 @@ def generate_report_v2(
 
     sections.append(ReportSection(title="Classificazione", data=classification_data, order=2))
 
-    # Sezione 3: Importi e Date (dal blob wizard + proiezione contratto).
-    revisable = v2_state.get("amount")
-    base_period_val = v2_state.get("base_period")
-    comparison_period_val = v2_state.get("comparison_period")
+    # Sezione 3: Importi e Date (dal ciclo selezionato o dal blob wizard + proiezione contratto).
+    selected_cycle = None
+    if cycle:
+        try:
+            from app.models.revision_cycle import RevisionCycle
+
+            selected_cycle = (
+                db.query(RevisionCycle)
+                .filter(
+                    RevisionCycle.id == _uuid_mod.UUID(cycle),
+                    RevisionCycle.case_id == case_id,
+                )
+                .first()
+            )
+        except ValueError:
+            selected_cycle = None
+
+    revisable = (
+        selected_cycle.amount
+        if selected_cycle is not None and selected_cycle.amount is not None
+        else v2_state.get("amount")
+    )
+    base_period_val = (
+        selected_cycle.base_period.isoformat()
+        if selected_cycle is not None
+        else v2_state.get("base_period")
+    )
+    comparison_period_val = (
+        selected_cycle.comparison_period.isoformat()
+        if selected_cycle is not None
+        else v2_state.get("comparison_period")
+    )
 
     amounts_data = {
         "contract_amount": total_amount,
@@ -280,7 +308,12 @@ def generate_report_v2(
     sections.append(ReportSection(title="Importi e Date", data=amounts_data, order=3))
 
     # Sezione 4: Indici ISTAT (incluse serie usate nel confronto: trasparenza legale)
-    saved_result = v2_state.get("result") if isinstance(v2_state.get("result"), dict) else None
+    if selected_cycle is not None:
+        raw_snap = selected_cycle.snapshot_json
+        snap = raw_snap if isinstance(raw_snap, dict) else {}
+        saved_result = snap.get("result") if isinstance(snap.get("result"), dict) else None
+    else:
+        saved_result = v2_state.get("result") if isinstance(v2_state.get("result"), dict) else None
     v2_indices_cfg = (
         v2_state.get("indices_config") if isinstance(v2_state.get("indices_config"), dict) else None
     )
@@ -329,6 +362,10 @@ def generate_report_v2(
             formula_steps = []
     except (json.JSONDecodeError, TypeError, AttributeError):
         formula_steps = []
+    if not formula_steps and isinstance(saved_result, dict):
+        fallback_steps = saved_result.get("steps")
+        if isinstance(fallback_steps, list):
+            formula_steps = fallback_steps
 
     # saved_result già estratto dal blob V2 sopra; qui solo evidenza serie
 

@@ -53,6 +53,15 @@ interface CalcStepLike {
   details?: Record<string, unknown>
 }
 
+const formatMonthYear = (v: unknown): string | null => {
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const m = v.trim().match(/^(\d{4})-(\d{2})/);
+  if (m) return `${m[2]}/${m[1]}`;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+};
+
 const fmtDetailValue = (v: unknown): string => {
   if (v == null) return '—'
   if (typeof v === 'number') return formatItNumber(v)
@@ -421,12 +430,28 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData }) => {
 
           <div>
             <p style={labelStyle}>Periodo Confronto (Rilevazione)</p>
-            <p style={{ margin: 0 }}>
-              {data.comparison_period
+            {(() => {
+              const fromYm = formatMonthYear(data.base_period);
+              const toYm = formatMonthYear(data.comparison_period);
+              const compDate = data.comparison_period
                 ? new Date(data.comparison_period).toLocaleDateString('it-IT')
-                : 'N/A'
+                : null;
+              if (fromYm && toYm) {
+                return (
+                  <div>
+                    <p style={{ margin: 0, fontWeight: 600 }}>
+                      dal {fromYm} al {toYm}
+                    </p>
+                    {compDate && (
+                      <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--color-text-muted)' }}>
+                        Rilevazione: {compDate}
+                      </p>
+                    )}
+                  </div>
+                );
               }
-            </p>
+              return <p style={{ margin: 0 }}>{compDate || 'N/A'}</p>;
+            })()}
           </div>
 
           {data.stipulation_date && (
