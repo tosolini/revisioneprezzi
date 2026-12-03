@@ -145,7 +145,12 @@ export default function TolSelector({
         }}
       >
         <div style={{ maxHeight: 380, overflowY: 'auto' }}>
-          {tols.map(tol => {
+          {tols.length === 0 ? (
+            <div style={{ padding: 24, textAlign: 'center', color: 'var(--color-text-muted)', fontSize: 13 }}>
+              Nessuna TOL disponibile nel catalogo. Verifica il seed del database.
+            </div>
+          ) : (
+            tols.map(tol => {
             const selected = value.find(s => s.code === tol.code)
             const isExpanded = expandedTol === tol.code
 
@@ -318,7 +323,8 @@ export default function TolSelector({
                 </div>
               </div>
             )
-          })}
+          })
+          )}
         </div>
       </div>
 

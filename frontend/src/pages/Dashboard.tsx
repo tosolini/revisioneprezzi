@@ -38,6 +38,7 @@ export default function Dashboard() {
   const [deleteDraftsOpen, setDeleteDraftsOpen] = useState(false)
   const [deleteDraftsBusy, setDeleteDraftsBusy] = useState(false)
   const [deleteCaseTarget, setDeleteCaseTarget] = useState<CaseItem | null>(null)
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
   const [deleteCaseBusy, setDeleteCaseBusy] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
   const [title, setTitle] = useState('')
@@ -342,133 +343,209 @@ export default function Dashboard() {
       </div>
 
       {showCreate && (
-        <div style={{
-          background: 'var(--color-bg-card)', padding: 24, borderRadius: 12, marginBottom: 24,
-          boxShadow: '0 1px 3px var(--color-shadow)',
-          border: '1px solid var(--color-border)',
-        }}>
-          <h2 style={{ fontSize: 18, fontWeight: 600, marginTop: 0, color: 'var(--color-text-primary)' }}>Nuova pratica</h2>
-          <input
-            placeholder="Titolo pratica *"
-            value={title} onChange={e => setTitle(e.target.value)}
-            style={inputStyle}
-          />
-          <input
-            placeholder="Creato da (opzionale)"
-            value={createdBy} onChange={e => setCreatedBy(e.target.value)}
-            style={inputStyle}
-          />
-          <input
-            placeholder="CIG (opzionale)"
-            value={cig} onChange={e => setCig(e.target.value)}
-            style={inputStyle}
-          />
-          <input
-            placeholder="Stazione appaltante (opzionale)"
-            value={stazioneAppaltante} onChange={e => setStazioneAppaltante(e.target.value)}
-            style={inputStyle}
-          />
-          <input
-            placeholder="CUP (opzionale, anche più codici separati da virgola)"
-            value={cup} onChange={e => setCup(e.target.value)}
-            style={inputStyle}
-          />
-          <input
-            placeholder="Lotto / Contratto (opzionale)"
-            value={lotto} onChange={e => setLotto(e.target.value)}
-            style={inputStyle}
-          />
-          <input
-            placeholder="Operatore economico (opzionale)"
-            value={operatore} onChange={e => setOperatore(e.target.value)}
-            style={inputStyle}
-          />
-          <div style={{ marginBottom: 4 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 4 }}>Note (opzionale)</div>
-            <NotesEditor value={notes} onChange={setNotes} placeholder="Note (opzionale)" />
-          </div>
-
-          {/* Upload facoltativo */}
-          <div style={{
-            marginTop: 16, marginBottom: 8, padding: 16, borderRadius: 10,
-            border: '1px dashed var(--color-border)', background: 'var(--color-bg-hover)',
-          }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 4 }}>
-              Hai un documento del contratto? <span style={{ fontWeight: 400, color: 'var(--color-text-muted)' }}>(facoltativo)</span>
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 10, lineHeight: 1.4 }}>
-              Carica determina, bando o contratto — estraiamo CIG, importo, durata, CPV per te. Nessun dato viene salvato senza la tua conferma.
-            </div>
-            <label style={{
-              display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
-              background: 'var(--color-bg-card)', border: '1px solid var(--color-border)', borderRadius: 8,
-              cursor: 'pointer', fontSize: 13, color: 'var(--color-text-secondary)',
-            }}>
-              <span style={{ fontSize: 18 }}>📄</span>
-              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {uploadFile ? uploadFile.name : 'Carica PDF o DOCX (max 20 MB)'}
-              </span>
-              <span style={{
-                padding: '6px 12px', background: 'var(--color-primary)', color: 'var(--color-primary-text)',
-                borderRadius: 6, fontWeight: 600, fontSize: 12, whiteSpace: 'nowrap',
-              }}>
-                {uploadFile ? 'Cambia file' : 'Sfoglia'}
-              </span>
-              <input
-                type="file"
-                accept=".pdf,.docx"
-                style={{ display: 'none' }}
-                onChange={e => {
-                  const f = e.target.files?.[0] || null
-                  if (f && f.size > 20 * 1024 * 1024) {
-                    setExtractError('File troppo grande (limite 20 MB).')
-                    setUploadFile(null)
-                    e.target.value = ''
-                    return
-                  }
-                  setExtractError('')
-                  setUploadFile(f)
-                }}
-              />
-            </label>
-            {uploadFile && (
-              <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 12, color: 'var(--color-text-muted)', flex: 1 }}>
-                  {(uploadFile.size / 1024 / 1024).toFixed(2)} MB — verrà analizzato alla creazione
-                </span>
-                <button
-                  onClick={() => setUploadFile(null)}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-text-error)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
-                >
-                  Rimuovi
-                </button>
-              </div>
-            )}
-            {extractError && showCreate && (
-              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-text-error)' }}>{extractError}</div>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, marginTop: 16, alignItems: 'center' }}>
-            <button
-              onClick={create}
-              disabled={creating || extractLoading || !title.trim()}
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-case-modal-title"
+          onClick={e => {
+            if (e.target === e.currentTarget && !creating && !extractLoading) closeCreateModal()
+          }}
+          onKeyDown={e => {
+            if (e.key === 'Escape' && !creating && !extractLoading) closeCreateModal()
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.35)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 50,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: 'var(--color-bg-card)',
+              borderRadius: 14,
+              width: '100%',
+              maxWidth: 640,
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 50px rgba(0,0,0,0.2)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <div
               style={{
-                ...btnStyle,
-                opacity: (creating || extractLoading || !title.trim()) ? 0.6 : 1,
-                cursor: (creating || extractLoading) ? 'wait' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '18px 24px',
+                borderBottom: '1px solid var(--color-border-light)',
               }}
             >
-              {extractLoading ? 'Analizzo documento…' : creating ? 'Creo pratica…' : uploadFile ? 'Crea e analizza' : 'Crea e apri'}
-            </button>
-            <button
-              onClick={closeCreateModal}
-              disabled={creating || extractLoading}
-              style={{ ...btnStyle, background: 'var(--color-bg-hover)', color: 'var(--color-text-secondary)', opacity: (creating || extractLoading) ? 0.5 : 1 }}
+              <h2 id="new-case-modal-title" style={{ fontSize: 18, fontWeight: 600, margin: 0, color: 'var(--color-text-primary)' }}>
+                Nuova pratica
+              </h2>
+              <button
+                type="button"
+                aria-label="Chiudi"
+                onClick={closeCreateModal}
+                disabled={creating || extractLoading}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  fontSize: 18,
+                  lineHeight: 1,
+                  padding: '4px 8px',
+                  cursor: creating || extractLoading ? 'not-allowed' : 'pointer',
+                  color: 'var(--color-text-muted)',
+                  opacity: creating || extractLoading ? 0.4 : 1,
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ padding: 24, overflowY: 'auto', flex: 1 }}>
+              <input
+                autoFocus
+                placeholder="Titolo pratica *"
+                value={title} onChange={e => setTitle(e.target.value)}
+                style={inputStyle}
+              />
+              <input
+                placeholder="Creato da (opzionale)"
+                value={createdBy} onChange={e => setCreatedBy(e.target.value)}
+                style={inputStyle}
+              />
+              <input
+                placeholder="CIG (opzionale)"
+                value={cig} onChange={e => setCig(e.target.value)}
+                style={inputStyle}
+              />
+              <input
+                placeholder="Stazione appaltante (opzionale)"
+                value={stazioneAppaltante} onChange={e => setStazioneAppaltante(e.target.value)}
+                style={inputStyle}
+              />
+              <input
+                placeholder="CUP (opzionale, anche più codici separati da virgola)"
+                value={cup} onChange={e => setCup(e.target.value)}
+                style={inputStyle}
+              />
+              <input
+                placeholder="Lotto / Contratto (opzionale)"
+                value={lotto} onChange={e => setLotto(e.target.value)}
+                style={inputStyle}
+              />
+              <input
+                placeholder="Operatore economico (opzionale)"
+                value={operatore} onChange={e => setOperatore(e.target.value)}
+                style={inputStyle}
+              />
+              <div style={{ marginBottom: 4 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 4 }}>Note (opzionale)</div>
+                <NotesEditor value={notes} onChange={setNotes} placeholder="Note (opzionale)" />
+              </div>
+
+              {/* Upload facoltativo */}
+              <div style={{
+                marginTop: 16, marginBottom: 4, padding: 16, borderRadius: 10,
+                border: '1px dashed var(--color-border)', background: 'var(--color-bg-hover)',
+              }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 4 }}>
+                  Hai un documento del contratto? <span style={{ fontWeight: 400, color: 'var(--color-text-muted)' }}>(facoltativo)</span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 10, lineHeight: 1.4 }}>
+                  Carica determina, bando o contratto — estraiamo CIG, importo, durata, CPV per te. Nessun dato viene salvato senza la tua conferma.
+                </div>
+                <label style={{
+                  display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
+                  background: 'var(--color-bg-card)', border: '1px solid var(--color-border)', borderRadius: 8,
+                  cursor: 'pointer', fontSize: 13, color: 'var(--color-text-secondary)',
+                }}>
+                  <span style={{ fontSize: 18 }}>📄</span>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {uploadFile ? uploadFile.name : 'Carica PDF o DOCX (max 20 MB)'}
+                  </span>
+                  <span style={{
+                    padding: '6px 12px', background: 'var(--color-primary)', color: 'var(--color-primary-text)',
+                    borderRadius: 6, fontWeight: 600, fontSize: 12, whiteSpace: 'nowrap',
+                  }}>
+                    {uploadFile ? 'Cambia file' : 'Sfoglia'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.docx"
+                    style={{ display: 'none' }}
+                    onChange={e => {
+                      const f = e.target.files?.[0] || null
+                      if (f && f.size > 20 * 1024 * 1024) {
+                        setExtractError('File troppo grande (limite 20 MB).')
+                        setUploadFile(null)
+                        e.target.value = ''
+                        return
+                      }
+                      setExtractError('')
+                      setUploadFile(f)
+                    }}
+                  />
+                </label>
+                {uploadFile && (
+                  <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 12, color: 'var(--color-text-muted)', flex: 1 }}>
+                      {(uploadFile.size / 1024 / 1024).toFixed(2)} MB — verrà analizzato alla creazione
+                    </span>
+                    <button
+                      onClick={() => setUploadFile(null)}
+                      style={{ background: 'none', border: 'none', color: 'var(--color-text-error)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+                    >
+                      Rimuovi
+                    </button>
+                  </div>
+                )}
+                {extractError && showCreate && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-text-error)' }}>{extractError}</div>
+                )}
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                gap: 8,
+                padding: '14px 24px',
+                borderTop: '1px solid var(--color-border-light)',
+                background: 'var(--color-bg-card)',
+                alignItems: 'center',
+              }}
             >
-              Annulla
-            </button>
-            {extractLoading && <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginLeft: 8 }}>Estrazione in corso…</span>}
+              <button
+                onClick={create}
+                disabled={creating || extractLoading || !title.trim()}
+                style={{
+                  ...btnStyle,
+                  opacity: (creating || extractLoading || !title.trim()) ? 0.6 : 1,
+                  cursor: (creating || extractLoading) ? 'wait' : 'pointer',
+                }}
+              >
+                {extractLoading ? 'Analizzo documento…' : creating ? 'Creo pratica…' : uploadFile ? 'Crea e analizza' : 'Crea e apri'}
+              </button>
+              <button
+                onClick={closeCreateModal}
+                disabled={creating || extractLoading}
+                style={{ ...btnStyle, background: 'var(--color-bg-hover)', color: 'var(--color-text-secondary)', opacity: (creating || extractLoading) ? 0.5 : 1 }}
+              >
+                Annulla
+              </button>
+              {extractLoading && <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginLeft: 8 }}>Estrazione in corso…</span>}
+            </div>
           </div>
         </div>
       )}
@@ -656,6 +733,35 @@ export default function Dashboard() {
                     {expandedCase === c.id ? '▲' : '▼'} Cicli
                   </button>
                 )}
+                <button
+                  onClick={async e => {
+                    e.stopPropagation()
+                    if (duplicatingId) return
+                    setDuplicatingId(c.id)
+                    setError('')
+                    try {
+                      const res = await fetch(`/api/v1/cases/${c.id}/duplicate`, { method: 'POST' })
+                      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+                      const dup = (await res.json()) as { id: string }
+                      navigate(`/cases/${dup.id}/wizard-v2`)
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Errore duplicazione pratica')
+                    } finally {
+                      setDuplicatingId(null)
+                    }
+                  }}
+                  disabled={duplicatingId === c.id}
+                  title="Duplica dati di apertura e riparti dal passo 2"
+                  style={{
+                    padding: '4px 8px', border: '1px solid var(--color-border)', borderRadius: 6,
+                    background: 'var(--color-bg-card)', color: 'var(--color-text-secondary)',
+                    cursor: duplicatingId === c.id ? 'wait' : 'pointer',
+                    fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
+                    opacity: duplicatingId === c.id ? 0.6 : 1,
+                  }}
+                >
+                  {duplicatingId === c.id ? 'Duplico…' : 'Duplica'}
+                </button>
                 <button
                   onClick={e => {
                     e.stopPropagation()

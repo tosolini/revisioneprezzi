@@ -94,6 +94,7 @@ interface WizardData {
   contract_end_date: string
   duration_months: number | null
   tol_selections?: TolSelection[]
+  works_pre_tol?: boolean
   cpv_selections: CpvSelection[]
   ateco_selections: AtecoSelection[]
   cpv_code?: string
@@ -462,13 +463,18 @@ const MONTH_NAMES_IT = [
   'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre',
 ]
 
+const SHORT_MONTH_NAMES_IT = [
+  'Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu',
+  'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic',
+]
+
 function CalendarPopup({ value, onPick, onClose }: {
   value: string
   onPick: (iso: string) => void
   onClose: () => void
 }) {
   // Calendario in-app: niente nativo, niente stati incastrati.
-  // Toggle, selezione, overlay e Escape sono tutti stato React.
+  // Toggle, selezione rapida mese/anno, overlay e Escape sono tutti stato React.
   const initial = /^\d{4}-\d{2}-\d{2}$/.test(value)
     ? { y: parseInt(value.slice(0, 4), 10), m: parseInt(value.slice(5, 7), 10) }
     : (() => {
@@ -476,6 +482,8 @@ function CalendarPopup({ value, onPick, onClose }: {
       return { y: now.getFullYear(), m: now.getMonth() + 1 }
     })()
   const [view, setView] = useState(initial)
+  const [mode, setMode] = useState<'days' | 'months' | 'years'>('days')
+  const [yearPageStart, setYearPageStart] = useState(() => Math.floor(initial.y / 12) * 12)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -488,7 +496,8 @@ function CalendarPopup({ value, onPick, onClose }: {
   const shift = (delta: number) => {
     setView(prev => {
       const total = prev.y * 12 + (prev.m - 1) + delta
-      return { y: Math.floor(total / 12), m: (total % 12) + 1 }
+      const nextY = Math.floor(total / 12)
+      return { y: nextY, m: ((total % 12) + 12) % 12 + 1 }
     })
   }
   const startOffset = (new Date(view.y, view.m - 1, 1).getDay() + 6) % 7
@@ -500,6 +509,24 @@ function CalendarPopup({ value, onPick, onClose }: {
   while (cells.length % 7 !== 0) cells.push(null)
   const pad = (v: number) => String(v).padStart(2, '0')
   const close = () => onClose()
+  const now = new Date()
+  const currentYear = now.getFullYear()
+  const currentMonth = now.getMonth() + 1
+
+  const navBtnStyle: React.CSSProperties = {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    border: '1px solid var(--color-border)',
+    background: 'var(--color-bg-card)',
+    color: 'var(--color-text-secondary)',
+    cursor: 'pointer',
+    fontSize: 13,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 0,
+  }
 
   return (
     <>
@@ -513,54 +540,237 @@ function CalendarPopup({ value, onPick, onClose }: {
         aria-label="Scegli la data"
         style={{
           position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 50,
-          width: 264, padding: 12, borderRadius: 12,
+          width: 280, padding: 12, borderRadius: 12,
           background: 'var(--color-bg-card)', border: '1.5px solid var(--color-border)',
           boxShadow: '0 12px 32px var(--color-shadow)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-          <button type="button" aria-label="Mese precedente" onClick={() => shift(-1)}
-            style={{ width: 30, height: 30, borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 14 }}>
-            ‹
-          </button>
-          <strong style={{ fontSize: 13, color: 'var(--color-text-primary)' }}>
-            {MONTH_NAMES_IT[view.m - 1]} {view.y}
-          </strong>
-          <button type="button" aria-label="Mese successivo" onClick={() => shift(1)}
-            style={{ width: 30, height: 30, borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 14 }}>
-            ›
-          </button>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, textAlign: 'center' }}>
-          {['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((w, i) => (
-            <span key={i} style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-light)', padding: '4px 0' }}>{w}</span>
-          ))}
-          {cells.map((d, i) => {
-            if (d === null) return <span key={i} />
-            const iso = `${view.y}-${pad(view.m)}-${pad(d)}`
-            const selected = value === iso
-            const today = new Date()
-            const isToday = d === today.getDate() && view.m === today.getMonth() + 1 && view.y === today.getFullYear()
-            return (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, marginBottom: 10 }}>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button
+              type="button"
+              title={mode === 'years' ? '12 anni precedenti' : 'Anno precedente'}
+              aria-label={mode === 'years' ? '12 anni precedenti' : 'Anno precedente'}
+              onClick={() => {
+                if (mode === 'years') setYearPageStart(y => y - 12)
+                else shift(-12)
+              }}
+              style={navBtnStyle}
+            >
+              «
+            </button>
+            {mode === 'days' && (
               <button
-                key={i}
                 type="button"
-                onClick={() => {
-                  onPick(iso)
-                  close()
-                }}
-                style={{
-                  padding: '6px 0', borderRadius: 8, fontSize: 12, cursor: 'pointer',
-                  border: selected ? 'none' : isToday ? '1px solid var(--color-primary)' : '1px solid transparent',
-                  background: selected ? 'var(--color-primary)' : 'transparent',
-                  color: selected ? 'var(--color-primary-text)' : 'var(--color-text-primary)',
-                  fontWeight: selected || isToday ? 700 : 400,
-                }}
+                title="Mese precedente"
+                aria-label="Mese precedente"
+                onClick={() => shift(-1)}
+                style={navBtnStyle}
               >
-                {d}
+                ‹
               </button>
-            )
-          })}
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              onClick={() => setMode(m => (m === 'months' ? 'days' : 'months'))}
+              title="Scegli mese"
+              style={{
+                padding: '4px 8px',
+                borderRadius: 7,
+                border: mode === 'months' ? '1px solid var(--color-primary)' : '1px solid transparent',
+                background: mode === 'months' ? 'var(--color-bg-info)' : 'var(--color-bg-muted)',
+                color: mode === 'months' ? 'var(--color-primary)' : 'var(--color-text-primary)',
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              {MONTH_NAMES_IT[view.m - 1]}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setYearPageStart(Math.floor(view.y / 12) * 12)
+                setMode(m => (m === 'years' ? 'days' : 'years'))
+              }}
+              title="Scegli anno"
+              style={{
+                padding: '4px 8px',
+                borderRadius: 7,
+                border: mode === 'years' ? '1px solid var(--color-primary)' : '1px solid transparent',
+                background: mode === 'years' ? 'var(--color-bg-info)' : 'var(--color-bg-muted)',
+                color: mode === 'years' ? 'var(--color-primary)' : 'var(--color-text-primary)',
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                fontFamily: 'ui-monospace, monospace',
+              }}
+            >
+              {view.y}
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: 4 }}>
+            {mode === 'days' && (
+              <button
+                type="button"
+                title="Mese successivo"
+                aria-label="Mese successivo"
+                onClick={() => shift(1)}
+                style={navBtnStyle}
+              >
+                ›
+              </button>
+            )}
+            <button
+              type="button"
+              title={mode === 'years' ? '12 anni successivi' : 'Anno successivo'}
+              aria-label={mode === 'years' ? '12 anni successivi' : 'Anno successivo'}
+              onClick={() => {
+                if (mode === 'years') setYearPageStart(y => y + 12)
+                else shift(12)
+              }}
+              style={navBtnStyle}
+            >
+              »
+            </button>
+          </div>
+        </div>
+
+        {mode === 'months' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, padding: '4px 0' }}>
+            {SHORT_MONTH_NAMES_IT.map((label, idx) => {
+              const mNum = idx + 1
+              const isSelected = view.m === mNum
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setView(prev => ({ ...prev, m: mNum }))
+                    setMode('days')
+                  }}
+                  style={{
+                    padding: '9px 4px',
+                    borderRadius: 8,
+                    fontSize: 12.5,
+                    cursor: 'pointer',
+                    border: isSelected ? 'none' : '1px solid var(--color-border-light)',
+                    background: isSelected ? 'var(--color-primary)' : 'var(--color-bg-card)',
+                    color: isSelected ? 'var(--color-primary-text)' : 'var(--color-text-primary)',
+                    fontWeight: isSelected ? 700 : 600,
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {mode === 'years' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, padding: '4px 0' }}>
+            {Array.from({ length: 12 }, (_, idx) => yearPageStart + idx).map(y => {
+              const isSelected = view.y === y
+              const isCurrent = y === currentYear
+              return (
+                <button
+                  key={y}
+                  type="button"
+                  onClick={() => {
+                    setView(prev => ({ ...prev, y }))
+                    setMode('months')
+                  }}
+                  style={{
+                    padding: '9px 4px',
+                    borderRadius: 8,
+                    fontSize: 12.5,
+                    fontFamily: 'ui-monospace, monospace',
+                    cursor: 'pointer',
+                    border: isSelected ? 'none' : isCurrent ? '1px solid var(--color-primary)' : '1px solid var(--color-border-light)',
+                    background: isSelected ? 'var(--color-primary)' : 'var(--color-bg-card)',
+                    color: isSelected ? 'var(--color-primary-text)' : 'var(--color-text-primary)',
+                    fontWeight: isSelected || isCurrent ? 700 : 600,
+                  }}
+                >
+                  {y}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {mode === 'days' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, textAlign: 'center' }}>
+            {['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((w, i) => (
+              <span key={i} style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-light)', padding: '4px 0' }}>{w}</span>
+            ))}
+            {cells.map((d, i) => {
+              if (d === null) return <span key={i} />
+              const iso = `${view.y}-${pad(view.m)}-${pad(d)}`
+              const selected = value === iso
+              const isToday = d === now.getDate() && view.m === currentMonth && view.y === currentYear
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => {
+                    onPick(iso)
+                    close()
+                  }}
+                  style={{
+                    padding: '6px 0', borderRadius: 8, fontSize: 12, cursor: 'pointer',
+                    border: selected ? 'none' : isToday ? '1px solid var(--color-primary)' : '1px solid transparent',
+                    background: selected ? 'var(--color-primary)' : 'transparent',
+                    color: selected ? 'var(--color-primary-text)' : 'var(--color-text-primary)',
+                    fontWeight: selected || isToday ? 700 : 400,
+                  }}
+                >
+                  {d}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--color-border-lighter)' }}>
+          <button
+            type="button"
+            onClick={() => {
+              setView({ y: currentYear, m: currentMonth })
+              setYearPageStart(Math.floor(currentYear / 12) * 12)
+              setMode('days')
+            }}
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: '2px 4px',
+              fontSize: 12,
+              fontWeight: 700,
+              color: 'var(--color-primary)',
+              cursor: 'pointer',
+            }}
+          >
+            Oggi
+          </button>
+          <button
+            type="button"
+            onClick={close}
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: '2px 4px',
+              fontSize: 12,
+              fontWeight: 600,
+              color: 'var(--color-text-muted)',
+              cursor: 'pointer',
+            }}
+          >
+            Chiudi
+          </button>
         </div>
       </div>
     </>
@@ -735,6 +945,7 @@ function DateField({
             onPick={iso => {
               setParts([iso.slice(8, 10), iso.slice(5, 7), iso.slice(0, 4)])
               if (iso !== value) onChange(iso)
+              if (onBlur) setTimeout(onBlur, 0)
             }}
             onClose={() => setOpen(false)}
           />
@@ -762,6 +973,7 @@ export default function CaseWizardV2() {
     execution_start_date: '',
     contract_end_date: '',
     duration_months: null,
+    works_pre_tol: false,
     cpv_selections: [],
     ateco_selections: [],
     amount: 0,
@@ -866,6 +1078,7 @@ export default function CaseWizardV2() {
                 weight: asNumber(x['weight']) ?? 0,
               }))
             : [],
+          works_pre_tol: s['works_pre_tol'] === true,
           cpv_selections: cpvSelections,
           ateco_selections: atecoSelections,
           cpv_code: cpvSelections[0]?.cpv_code || '',
@@ -935,6 +1148,7 @@ export default function CaseWizardV2() {
           contract_end_date: d.contract_end_date || null,
           duration_months: d.duration_months,
           tol_selections: d.tol_selections || [],
+          works_pre_tol: !!d.works_pre_tol,
           cpv_code: primary?.cpv_code || d.cpv_code || null,
           cpv_description: primary?.description || d.cpv_description || null,
           cpv_selections: d.cpv_selections,
@@ -1283,6 +1497,9 @@ export default function CaseWizardV2() {
     }
     const currentMappings = mappingsOverride || mappings
     const series: Record<string, number> = {}
+    if (data.contract_type === 'works' && data.works_pre_tol && data.indices_config?.single_series_id) {
+      series[data.indices_config.single_series_id] = 100
+    }
     for (const sel of data.cpv_selections) {
       const m = currentMappings[sel.cpv_code]
       if (!m) continue
@@ -1643,7 +1860,20 @@ export default function CaseWizardV2() {
 
     try {
       let response: Response
-      if (data.contract_type === 'works' && data.tol_selections && data.tol_selections.length > 0) {
+      if (data.contract_type === 'works' && data.works_pre_tol && data.indices_config?.single_series_id) {
+        calcIndicesConfig = data.indices_config
+        response = await fetch('/api/v1/calculation/v2/calculate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contract_type: data.contract_type,
+            amount: data.amount,
+            base_period: data.base_period,
+            comparison_period: data.comparison_period,
+            indices_config: data.indices_config,
+          }),
+        })
+      } else if (data.contract_type === 'works' && data.tol_selections && data.tol_selections.length > 0) {
         // Flusso TOL invariato (composite weighted_values, default)
         const resolved = await resolveTolSeriesIds(data.tol_selections)
         let indicesConfig: IndicesConfig
@@ -1758,6 +1988,7 @@ export default function CaseWizardV2() {
             contract_end_date: data.contract_end_date || null,
             duration_months: data.duration_months,
             tol_selections: data.tol_selections || [],
+            works_pre_tol: !!data.works_pre_tol,
             cpv_code: data.cpv_selections[0]?.cpv_code || null,
             cpv_description: data.cpv_selections[0]?.description || null,
             cpv_selections: data.cpv_selections,
@@ -1930,13 +2161,25 @@ export default function CaseWizardV2() {
         return data.contract_type !== ''
       case 2:
         if (data.contract_type === 'works') {
-          return (data.tol_selections?.length ?? 0) > 0
+          if (data.works_pre_tol) {
+            return !!data.indices_config?.single_series_id
+          }
+          const sels = data.tol_selections ?? []
+          if (sels.length === 0) return false
+          const total = sels.reduce((sum, s) => sum + (s.weight ?? 0), 0)
+          return Math.abs(total - 100) < 0.01
         }
         return data.cpv_selections.length > 0
       case 3:
         return data.amount > 0 && data.base_period !== '' && data.comparison_period !== ''
           && data.base_period <= data.comparison_period
       case 4:
+        if (data.contract_type === 'works') {
+          if (data.works_pre_tol) {
+            return !!data.indices_config?.single_series_id
+          }
+          return (data.tol_selections?.length ?? 0) > 0
+        }
         return data.contract_type !== '' && data.cpv_selections.length > 0 && !mappingLoading && mappingIssues().length === 0
       default:
         return true
@@ -2582,7 +2825,172 @@ export default function CaseWizardV2() {
             </div>
 
             {isWorks ? (
-              <TolSelector value={data.tol_selections || []} onChange={selections => setDataField('tol_selections', selections)} multiSelect={true} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 12,
+                    padding: '12px 14px',
+                    borderRadius: 12,
+                    border: data.works_pre_tol ? '1.5px solid var(--color-primary)' : '1.5px solid var(--color-border-light)',
+                    background: data.works_pre_tol ? 'var(--color-bg-info)' : 'var(--color-bg-muted)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={!!data.works_pre_tol}
+                    onChange={e => {
+                      const checked = e.target.checked
+                      setData(prev => ({
+                        ...prev,
+                        works_pre_tol: checked,
+                        tol_selections: checked ? [] : prev.tol_selections,
+                        indices_config: checked ? prev.indices_config : undefined,
+                      }))
+                    }}
+                    style={{ marginTop: 3, width: 16, height: 16, accentColor: 'var(--color-primary)', cursor: 'pointer' }}
+                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                      Procedura antecedente al D.M. MIT 743/2026 (senza TOL)
+                    </span>
+                    <span style={{ fontSize: 12, color: 'var(--color-text-muted)', lineHeight: 1.45 }}>
+                      Per bandi o affidamenti avviati prima dell’entrata in vigore degli indici TOL (27 aprile 2026), che utilizzano un indice ISTAT previgente.
+                    </span>
+                  </div>
+                </label>
+
+                {data.works_pre_tol ? (
+                  <div
+                    style={{
+                      padding: 16,
+                      borderRadius: 14,
+                      border: '1.5px solid var(--color-border-light)',
+                      background: 'var(--color-bg-card)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-text-muted)' }}>
+                      Seleziona serie ISTAT di riferimento
+                    </div>
+                    {data.indices_config?.single_series_id && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: 'var(--color-bg-info)',
+                          border: '1px solid var(--color-border-info)',
+                        }}
+                      >
+                        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary)', fontFamily: 'ui-monospace, monospace' }}>
+                          ✓ {data.indices_config.single_series_id}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDataField('indices_config', undefined)}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--color-text-muted)',
+                            cursor: 'pointer',
+                            fontSize: 12,
+                            fontWeight: 600,
+                          }}
+                        >
+                          Cambia
+                        </button>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        type="text"
+                        placeholder="Cerca serie ISTAT (es. costruzioni, fabbricati, stradale, FABABB…)"
+                        value={indexSearch['__works_pre_tol__']?.q || ''}
+                        onChange={e => {
+                          const q = e.target.value
+                          setIndexSearch(prev => ({
+                            ...prev,
+                            ['__works_pre_tol__']: { q, results: prev['__works_pre_tol__']?.results || [], searching: false },
+                          }))
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            void searchIndices('__works_pre_tol__')
+                          }
+                        }}
+                        style={{
+                          flex: 1,
+                          padding: '9px 12px',
+                          borderRadius: 10,
+                          border: '1.5px solid var(--color-border)',
+                          background: 'var(--color-bg-input)',
+                          color: 'var(--color-text-primary)',
+                          fontSize: 13,
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void searchIndices('__works_pre_tol__')}
+                        disabled={!!indexSearch['__works_pre_tol__']?.searching}
+                        style={{
+                          padding: '9px 14px',
+                          borderRadius: 10,
+                          border: '1.5px solid var(--color-primary)',
+                          background: 'var(--color-primary)',
+                          color: 'var(--color-primary-text)',
+                          fontSize: 13,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {indexSearch['__works_pre_tol__']?.searching ? 'Ricerca…' : 'Cerca'}
+                      </button>
+                    </div>
+                    {(indexSearch['__works_pre_tol__']?.results.length ?? 0) > 0 && (
+                      <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 10 }}>
+                        {indexSearch['__works_pre_tol__']!.results.map(s => {
+                          const active = data.indices_config?.single_series_id === s.id
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setDataField('indices_config', { type: 'single', single_series_id: s.id })}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '10px 12px',
+                                border: 'none',
+                                borderBottom: '1px solid var(--color-border-lighter)',
+                                background: active ? 'var(--color-bg-info)' : 'var(--color-bg-card)',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 2,
+                              }}
+                            >
+                              <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12.5, fontWeight: 700, color: 'var(--color-primary)' }}>
+                                {s.id}
+                              </span>
+                              <span style={{ fontSize: 12.5, color: 'var(--color-text-primary)' }}>{s.name}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <TolSelector value={data.tol_selections || []} onChange={selections => setDataField('tol_selections', selections)} multiSelect={true} />
+                )}
+              </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 {/* CPV */}
@@ -3177,7 +3585,9 @@ export default function CaseWizardV2() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
                   <span style={{ color: 'var(--color-text-muted)' }}>Classificazione</span>
                   <span style={{ fontWeight: 600, color: 'var(--color-text-primary)', textAlign: 'right', maxWidth: 260 }}>
-                    {data.contract_type === 'works' ? `${data.tol_selections?.length || 0} TOL` : data.cpv_selections.map(s => s.cpv_code).join(', ')}
+                    {data.contract_type === 'works'
+                      ? (data.works_pre_tol ? `Pre-TOL: ${data.indices_config?.single_series_id || '—'}` : `${data.tol_selections?.length || 0} TOL`)
+                      : data.cpv_selections.map(s => s.cpv_code).join(', ')}
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
