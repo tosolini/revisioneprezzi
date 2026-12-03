@@ -118,6 +118,50 @@ def test_duplicate_case_preserves_opening_and_step1(client):
     assert dup_wiz["amount"] == 0.0
 
 
+def test_report_v2_pre_tol_classification(client):
+    db = SessionLocal()
+    sid = f"PRETOL_{uuid.uuid4().hex[:6]}"
+    db.add(
+        IndexSeries(
+            id=sid,
+            name="Costo costruzione fabbricato test",
+            source="ISTAT",
+            classification_ref="works",
+            frequency="monthly",
+            normative_category="works",
+        )
+    )
+    db.commit()
+    db.close()
+
+    cid = _make_case(client, title="Lavori ante DM 743")
+    wiz_put = client.put(
+        f"/api/v1/cases/{cid}/wizard-v2",
+        json={
+            "current_step": 5,
+            "contract_type": "works",
+            "works_pre_tol": True,
+            "amount": 100000.0,
+            "indices_config": {"type": "single", "single_series_id": sid},
+        },
+    )
+    assert wiz_put.status_code == 200
+
+    rep = client.get(f"/api/v1/report/v2/cases/{cid}")
+    assert rep.status_code == 200
+    sections = rep.json()["sections"]
+    cls_sec = next(s for s in sections if s["title"] == "Classificazione")["data"]
+    assert cls_sec["type"] == "PRE_TOL"
+    assert cls_sec["series_id"] == sid
+    assert cls_sec["total_weight"] == 100.0
+    assert cls_sec["total_amount"] == 100000.0
+    assert len(cls_sec["items"]) == 1
+    assert cls_sec["items"][0]["code"] == sid
+    assert "Costo costruzione fabbricato test" in cls_sec["items"][0]["description"]
+    assert cls_sec["items"][0]["weight_percent"] == 100.0
+    assert cls_sec["items"][0]["amount"] == 100000.0
+
+
 def test_classify_endpoint(client):
     resp = client.post(
         "/api/v1/classify", json={"cpv_primary": "90910000-9", "contract_type": "service"}
