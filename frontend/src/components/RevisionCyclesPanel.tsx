@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { cycleStatusLabel } from './utils'
 import { formatItCurrency, formatItPercent } from '../utils/formatters'
+import CycleVariationChart from './CycleVariationChart'
 
 export interface PlanReadinessItem {
   series_id: string
@@ -46,6 +47,7 @@ interface RevisionCyclesPanelProps {
   onReportUpdated: (reportData: any) => void
   onError: (message: string) => void
   showRecalculateAll?: boolean
+  thresholdPercent?: number | null
 }
 
 type CycleFilter = 'all' | 'past' | 'future'
@@ -126,8 +128,10 @@ export default function RevisionCyclesPanel({
   onReportUpdated,
   onError,
   showRecalculateAll = true,
+  thresholdPercent,
 }: RevisionCyclesPanelProps) {
   const [filter, setFilter] = useState<CycleFilter>('all')
+  const [viewMode, setViewMode] = useState<'table' | 'chart'>('table')
   const [cycleBusy, setCycleBusy] = useState(false)
   const [approveModalOpen, setApproveModalOpen] = useState(false)
   const [approveName, setApproveName] = useState('')
@@ -537,48 +541,115 @@ export default function RevisionCyclesPanel({
         </div>
       )}
 
-      {/* Filtri Passati / Futuri */}
-      <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
-        {(
-          [
-            { key: 'all', label: `Tutti (${cycles.length})` },
-            { key: 'past', label: `Passati / Calcolati (${summary.pastCount})` },
-            { key: 'future', label: `Futuri / Pianificati (${summary.futureCount})` },
-          ] as const
-        ).map(tab => {
-          const active = filter === tab.key
-          return (
-            <button
-              key={tab.key}
-              onClick={() => setFilter(tab.key)}
-              style={{
-                padding: '4px 10px',
-                borderRadius: 999,
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer',
-                border: active ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
-                background: active ? 'var(--color-primary)' : 'var(--color-bg-card)',
-                color: active ? 'var(--color-primary-text)' : 'var(--color-text-secondary)',
-              }}
-            >
-              {tab.label}
-            </button>
-          )
-        })}
-      </div>
+      {/* Selettore vista Tabella / Andamento (solo cicli mensili con almeno 2 cicli calcolati) */}
+      {(() => {
+        const chartableCount = cycles.filter(c => c.variation_percent != null).length
+        const canShowChart = planData.frequency === 'monthly' && chartableCount >= 2
+        const effectiveView = canShowChart ? viewMode : 'table'
+        return (
+          <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
+              {effectiveView === 'table' ? (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(
+                    [
+                      { key: 'all', label: `Tutti (${cycles.length})` },
+                      { key: 'past', label: `Passati / Calcolati (${summary.pastCount})` },
+                      { key: 'future', label: `Futuri / Pianificati (${summary.futureCount})` },
+                    ] as const
+                  ).map(tab => {
+                    const active = filter === tab.key
+                    return (
+                      <button
+                        key={tab.key}
+                        onClick={() => setFilter(tab.key)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          border: active ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                          background: active ? 'var(--color-primary)' : 'var(--color-bg-card)',
+                          color: active ? 'var(--color-primary-text)' : 'var(--color-text-secondary)',
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                  Andamento variazioni mensili ({chartableCount} cicli calcolati)
+                </div>
+              )}
 
-      {/* Tabella cicli */}
-      <div
-        style={{
-          background: 'var(--color-bg-card)',
-          borderRadius: 8,
-          border: '1px solid var(--color-border-light)',
-          overflowX: 'auto',
-          maxHeight: 360,
-          overflowY: 'auto',
-        }}
-      >
+              {canShowChart && (
+                <div
+                  role="tablist"
+                  aria-label="Modalità visualizzazione cicli"
+                  style={{
+                    display: 'inline-flex',
+                    padding: 2,
+                    borderRadius: 8,
+                    background: 'var(--color-bg-muted)',
+                    border: '1px solid var(--color-border-light)',
+                    gap: 2,
+                  }}
+                >
+                  {(
+                    [
+                      { key: 'table', label: 'Tabella' },
+                      { key: 'chart', label: 'Andamento' },
+                    ] as const
+                  ).map(t => {
+                    const active = effectiveView === t.key
+                    return (
+                      <button
+                        key={t.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setViewMode(t.key)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 6,
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          border: 'none',
+                          background: active ? 'var(--color-bg-card)' : 'transparent',
+                          color: active ? 'var(--color-primary)' : 'var(--color-text-muted)',
+                          boxShadow: active ? '0 1px 2px var(--color-shadow)' : 'none',
+                        }}
+                      >
+                        {t.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {effectiveView === 'chart' ? (
+              <CycleVariationChart
+                cycles={cycles}
+                thresholdPercent={thresholdPercent}
+                selectedCycleId={selectedCycleId}
+                onSelectCycle={onSelectCycle}
+              />
+            ) : (
+              <div
+                style={{
+                  background: 'var(--color-bg-card)',
+                  borderRadius: 8,
+                  border: '1px solid var(--color-border-light)',
+                  overflowX: 'auto',
+                  maxHeight: 360,
+                  overflowY: 'auto',
+                }}
+              >
         {filteredCycles.length === 0 ? (
           <div style={{ padding: 16, fontSize: 12, color: 'var(--color-text-light)', textAlign: 'center', fontStyle: 'italic' }}>
             Nessun ciclo in questa vista.
@@ -657,7 +728,11 @@ export default function RevisionCyclesPanel({
             </tbody>
           </table>
         )}
-      </div>
+              </div>
+            )}
+          </>
+        )
+      })()}
 
       {approveModalOpen && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>

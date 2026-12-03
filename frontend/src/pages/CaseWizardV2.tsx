@@ -3644,6 +3644,9 @@ export default function CaseWizardV2() {
                 onCyclesUpdated={loadCycles}
                 onReportUpdated={setReportData}
                 onError={setError}
+                thresholdPercent={
+                  (reportData?.sections?.find((s: any) => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
+                }
               />
             )}
             {reportData ? (
