@@ -201,8 +201,12 @@ def generate_report_v2(
                 "total_amount": total_amount,
             }
         else:
-            indices_cfg = wizard_state.get("indices_config") if isinstance(wizard_state, dict) else None
-            pre_tol_sid = indices_cfg.get("single_series_id") if isinstance(indices_cfg, dict) else None
+            indices_cfg = v2_state.get("indices_config")
+            pre_tol_sid = (
+                indices_cfg.get("single_series_id")
+                if isinstance(indices_cfg, dict)
+                else None
+            )
             classification_data = {
                 "type": "PRE_TOL",
                 "series_id": pre_tol_sid,
