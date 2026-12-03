@@ -224,10 +224,9 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
         contract.duration_months = payload.duration_months
 
     if payload.contract_type == "works":
-        if payload.works_pre_tol:
-            db.query(TolAssignment).filter(TolAssignment.case_id == case_id).delete()
-        elif payload.tol_selections:
-            db.query(TolAssignment).filter(TolAssignment.case_id == case_id).delete()
+        # Mantieni le TolAssignment sincronizzate con lo stato wizard.
+        db.query(TolAssignment).filter(TolAssignment.case_id == case_id).delete()
+        if not payload.works_pre_tol:
             for sel in payload.tol_selections:
                 db.add(
                     TolAssignment(
