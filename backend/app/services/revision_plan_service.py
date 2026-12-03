@@ -253,7 +253,11 @@ def calculate_cycle(
     if cycle.amount is None:
         raise ValueError("amount required")
     contract_type = _contract_type_for_case(db, cycle.case_id)
-    cfg = _cycle_indices_config(cycle.plan, contract_type)
+    cfg = (
+        indices_config
+        if indices_config is not None
+        else _cycle_indices_config(cycle.plan, contract_type)
+    )
     # strict check first
     ok, reason = cycle_strict_check(db, cycle, cfg)
     if not ok:
