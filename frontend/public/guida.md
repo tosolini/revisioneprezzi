@@ -89,6 +89,8 @@ Ogni ciclo ha uno stato: **Pianificato → In attesa dati → Pronto → Calcola
 
 Il passo 5 del wizard e la pagina report mostrano il **pannello dei cicli di revisione**, con il riepilogo della revisione maturata, i filtri per **Tutti**, **Passati / Calcolati** e **Futuri / Pianificati**, e la tabella completa con periodo base, periodo di confronto, orizzonte, stato, variazione % e importo revisione. Cliccando su una riga si apre il report dettagliato di quel ciclo, comprensivo dell'intervallo (`dal MM/AAAA al MM/AAAA`) e della tabella **Dettaglio Calcolo Passo-Passo**.
 
+Per i piani **mensili** con almeno **2 cicli calcolati**, sopra la tabella compare il selettore **`Tabella | Andamento`**: la vista **Andamento** mostra un grafico interattivo dell'evoluzione delle variazioni percentuali nel tempo con il **tetto di superamento** (soglia normativa ±3% lavori / ±5% servizi-forniture-misti), la fascia di attenzione (≥ 80% della soglia) per individuare il rischio di sforamento, il margine residuo e la possibilità di cliccare sui punti per aprire il relativo ciclo nel report.
+
 È possibile calcolare un singolo ciclo inserendo l'importo del periodo, approvarlo con il proprio nome (tramite modale), riaprirlo (con motivazione) o annullarlo. Se un ciclo è in stato **In attesa dati** e tutte le serie hanno una query SDMX registrata, è disponibile il pulsante **“Aggiorna”** che scarica i dati aggiornati da ISTAT e avvia automaticamente il ricalcolo del ciclo. Il pulsante **“Calcola tutti i cicli disponibili”** lancia invece un ricalcolo complessivo di tutti i cicli con dati ISTAT definitivi presenti, mostrando il riepilogo in una finestra modale.
 
 ### Fascicolo
