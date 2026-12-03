@@ -19,6 +19,7 @@ from app.models.contract_context import ContractContext
 from app.models.tol import TolAssignment, TolMaster, TolIndexSeries
 from app.models.cpv_assignment import CpvAssignment
 from app.models.cpv_catalog import CpvCatalog
+from app.models.index_series import IndexSeries
 from app.models.revision_result import RevisionResult
 from app.models.wizard_answer import WizardAnswer
 from app.services.revision_calculation_v2 import NORMATIVE_PARAMS
@@ -207,11 +208,34 @@ def generate_report_v2(
                 if isinstance(indices_cfg, dict)
                 else None
             )
+            series_row = (
+                db.query(IndexSeries).filter(IndexSeries.id == pre_tol_sid).first()
+                if pre_tol_sid
+                else None
+            )
+            pre_tol_desc = (
+                f"{series_row.name} (procedura ante D.M. MIT 743/2026)"
+                if series_row and series_row.name
+                else "Indice ISTAT previgente (procedura ante D.M. MIT 743/2026)"
+            )
+            pre_tol_items = (
+                [
+                    {
+                        "code": pre_tol_sid,
+                        "description": pre_tol_desc,
+                        "weight_percent": 100.0,
+                        "amount": round(total_amount, 2) if total_amount is not None else None,
+                    }
+                ]
+                if pre_tol_sid
+                else []
+            )
             classification_data = {
                 "type": "PRE_TOL",
                 "series_id": pre_tol_sid,
                 "description": "Procedura antecedente al D.M. MIT 743/2026 (senza TOL)",
-                "items": [],
+                "items": pre_tol_items,
+                "total_weight": 100.0 if pre_tol_items else 0.0,
                 "total_amount": total_amount,
             }
     else:

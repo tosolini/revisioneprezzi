@@ -160,7 +160,7 @@ function renderClassification(d: AnyRecord): AnyRecord[] {
   const isTol = d.type === 'TOL';
   const header = isTol
     ? ['Codice TOL', 'Descrizione', 'Peso %', 'Importo €', 'Serie ISTAT']
-    : ['Codice CPV', 'Descrizione', 'Peso %', 'Importo €'];
+    : [d.type === 'PRE_TOL' ? 'Serie ISTAT' : 'Codice CPV', 'Descrizione', 'Peso %', 'Importo €'];
   const rows = ((d.items ?? []) as AnyRecord[]).map(it => {
     const base = [
       String(it.code ?? NA),
