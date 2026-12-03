@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { RevisionCycleItem } from './RevisionCyclesPanel'
+import type { RevisionCycleItem } from './RevisionCyclesPanel'
 import { cycleStatusLabel } from './utils'
 import { formatItCurrency, formatItPercent } from '../utils/formatters'
 
