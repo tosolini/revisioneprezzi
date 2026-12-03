@@ -337,7 +337,7 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData }) => {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
                   <tr style={{ background: 'var(--color-bg-offset)' }}>
-                    <th style={thStyle}>Codice CPV</th>
+                    <th style={thStyle}>{data.type === 'PRE_TOL' ? 'Serie ISTAT' : 'Codice CPV'}</th>
                     <th style={thStyle}>Descrizione</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>Peso %</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>Importo &euro;</th>
