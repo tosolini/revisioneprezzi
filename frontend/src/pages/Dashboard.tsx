@@ -750,14 +750,14 @@ export default function Dashboard() {
                       setDuplicatingId(null)
                     }
                   }}
-                  disabled={duplicatingId === c.id}
+                  disabled={!!duplicatingId}
                   title="Duplica dati di apertura e riparti dal passo 2"
                   style={{
                     padding: '4px 8px', border: '1px solid var(--color-border)', borderRadius: 6,
                     background: 'var(--color-bg-card)', color: 'var(--color-text-secondary)',
-                    cursor: duplicatingId === c.id ? 'wait' : 'pointer',
+                    cursor: duplicatingId === c.id ? 'wait' : duplicatingId ? 'not-allowed' : 'pointer',
                     fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
-                    opacity: duplicatingId === c.id ? 0.6 : 1,
+                    opacity: duplicatingId === c.id ? 0.6 : duplicatingId ? 0.4 : 1,
                   }}
                 >
                   {duplicatingId === c.id ? 'Duplico…' : 'Duplica'}
