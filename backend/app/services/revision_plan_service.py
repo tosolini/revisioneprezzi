@@ -227,6 +227,21 @@ def cycle_strict_check(
     return True, None
 
 
+def _cycle_indices_config(plan: RevisionPlan, contract_type: str) -> dict[str, Any]:
+    """Costruisce indices_config per un ciclo del piano.
+
+    Tabella D punto 7 (servizi/forniture/misto) usa la media ponderata delle
+    variazioni (`weighted_variations`); i lavori/TOL usano l'indice sintetico
+    ponderato (`weighted_values`).
+    """
+    method = "weighted_values" if contract_type == "works" else "weighted_variations"
+    return {
+        "type": "composite",
+        "method": method,
+        "components": {s.series_id: s.weight for s in plan.series},
+    }
+
+
 def calculate_cycle(
     db: Session,
     cycle: RevisionCycle,
@@ -237,9 +252,8 @@ def calculate_cycle(
         cycle.amount = amount
     if cycle.amount is None:
         raise ValueError("amount required")
-    # build indices_config from plan series
-    components = {s.series_id: s.weight for s in cycle.plan.series}
-    cfg = {"type": "composite", "method": "weighted_average", "components": components}
+    contract_type = _contract_type_for_case(db, cycle.case_id)
+    cfg = _cycle_indices_config(cycle.plan, contract_type)
     # strict check first
     ok, reason = cycle_strict_check(db, cycle, cfg)
     if not ok:
@@ -248,7 +262,7 @@ def calculate_cycle(
         return {"status": "waiting_data", "reason": reason}
     result = calculate_price_revision(
         db=db,
-        contract_type=_contract_type_for_case(db, cycle.case_id),
+        contract_type=contract_type,
         amount=cycle.amount,
         base_period=cycle.base_period,
         comparison_period=cycle.comparison_period,
@@ -353,11 +367,7 @@ def recalculate_all_cycles(db: Session, case_id, default_amount: float | None = 
             skipped += 1
             continue
         cyc.amount = amt
-        cfg = {
-            "type": "composite",
-            "method": "weighted_average",
-            "components": {s.series_id: s.weight for s in plan.series},
-        }
+        cfg = _cycle_indices_config(plan, contract_type)
         ok, reason = cycle_strict_check(db, cyc, cfg)
         if not ok:
             cyc.status = "waiting_data"

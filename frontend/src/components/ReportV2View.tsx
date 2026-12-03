@@ -85,6 +85,12 @@ const renderCalcStepExtras = (step: CalcStepLike): React.ReactNode => {
     for (const key of ['used_base_period', 'used_comparison_period']) {
       if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
     }
+    if (!Array.isArray(details['component_details']) && details['componenti'] && typeof details['componenti'] === 'object') {
+      const comps = Object.entries(details['componenti'] as Record<string, unknown>)
+        .map(([sid, w]) => `${sid} (${fmtDetailValue(w)}%)`)
+        .join(', ')
+      if (comps) lines.push(`componenti: ${comps}`)
+    }
   }
   const calc = typeof details['calculation'] === 'string' && details['calculation']
     ? details['calculation'] as string
