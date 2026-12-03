@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.1** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.3** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,14 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.3.3
+
+- **Grafico andamento variazioni nei cicli mensili**: nel pannello `RevisionCyclesPanel` (report e passo 5 del wizard), quando il piano è **mensile** e sono presenti almeno **2 cicli calcolati**, è disponibile la tab **`Andamento`** accanto a **`Tabella`** (`CycleVariationChart.tsx`) con la curva delle variazioni percentuali, la linea del tetto di superamento (`+Soglia%`, e `-Soglia%` adattiva per variazioni negative), fascia di attenzione (≥ 80% soglia), riepilogo picco/margine residuo, tooltip su hover e selezione diretta del ciclo al click.
+
+## Novità nella 1.3.2
+
+- **Media ponderata delle variazioni nei cicli (Tabella D punto 7)**: `revision_plan_service.py` ora usa `weighted_variations` per i cicli di contratti `services`, `supplies` e `mixed` (preservando `weighted_values` per `works`/TOL), onora l'override `indices_config` in `calculate_cycle` e `cycle_strict_check`, e mostra i pesi delle componenti ISTAT nel report dei singoli cicli e nello Step 1 del dettaglio passo-passo.
 
 ## Novità nella 1.3.1
 

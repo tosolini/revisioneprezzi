@@ -158,6 +158,9 @@ export default function ReportView() {
           onCyclesUpdated={loadCycles}
           onReportUpdated={setReportData}
           onError={setError}
+          thresholdPercent={
+            ((reportData as unknown as ReportData)?.sections?.find(s => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
+          }
         />
       )}
 
