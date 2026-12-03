@@ -118,9 +118,15 @@ def test_report_v2_uses_selected_cycle_periods_and_amount(db):
         assert indices["synthetic_index_base"] is None
         assert indices["synthetic_index_comparison"] is None
     finally:
-        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(synchronize_session=False)
-        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(synchronize_session=False)
-        db.query(WizardAnswer).filter(WizardAnswer.case_id == case.id).delete(synchronize_session=False)
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(WizardAnswer).filter(WizardAnswer.case_id == case.id).delete(
+            synchronize_session=False
+        )
         db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
         db.commit()
 
@@ -148,7 +154,12 @@ def test_report_v2_cycle_formula_steps_fallback_from_snapshot(db):
 
     cyc_id = uuid.uuid4()
     sample_steps = [
-        {"step": 1, "description": "Acquisizione indici", "formula": "It / I0", "result": "110 / 100"}
+        {
+            "step": 1,
+            "description": "Acquisizione indici",
+            "formula": "It / I0",
+            "result": "110 / 100",
+        }
     ]
     cyc = RevisionCycle(
         id=cyc_id,
@@ -159,7 +170,9 @@ def test_report_v2_cycle_formula_steps_fallback_from_snapshot(db):
         comparison_period=date(2025, 1, 1),
         amount=50000.0,
         status="calculated",
-        snapshot_json={"result": {"base_value": 100.0, "comparison_value": 110.0, "steps": sample_steps}},
+        snapshot_json={
+            "result": {"base_value": 100.0, "comparison_value": 110.0, "steps": sample_steps}
+        },
     )
     db.add(cyc)
     db.flush()
@@ -187,8 +200,14 @@ def test_report_v2_cycle_formula_steps_fallback_from_snapshot(db):
         assert calc["formula_steps"][0]["step"] == 1
         assert calc["formula_steps"][0]["description"] == "Acquisizione indici"
     finally:
-        db.query(RevisionResult).filter(RevisionResult.case_id == case.id).delete(synchronize_session=False)
-        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(synchronize_session=False)
-        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(synchronize_session=False)
+        db.query(RevisionResult).filter(RevisionResult.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(
+            synchronize_session=False
+        )
         db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
         db.commit()

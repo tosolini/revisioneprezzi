@@ -947,6 +947,80 @@ def _execute_sdmx_import(
     }
 
 
+def _execute_sdmx_with_ppi_upgrade(
+    url: str,
+    dataflow_id: str,
+    key_part: str,
+    db: Session,
+    end_period_strategy: str | None = None,
+    start_period_strategy: str | None = None,
+    query_id: str | None = None,
+) -> dict:
+    """Esegue _execute_sdmx_import con auto-upgrade su HTTP 422 per PPI legacy a 3 dimensioni."""
+    try:
+        return _execute_sdmx_import(
+            url,
+            dataflow_id,
+            key_part,
+            db,
+            end_period_strategy=end_period_strategy,
+            start_period_strategy=start_period_strategy,
+        )
+    except HTTPException as e:
+        if (
+            e.status_code == 422
+            and dataflow_id == "145_360_DF_DCSC_PREZZPIND_1_4"
+            and len(key_part.split(".")) == 3
+        ):
+            parts = key_part.split(".")
+            market = "D"
+            if query_id:
+                try:
+                    q_row = (
+                        db.query(IndexImportQuery)
+                        .filter(IndexImportQuery.id == uuid.UUID(query_id))
+                        .first()
+                    )
+                    if q_row:
+                        linked = (
+                            db.query(IndexImportQuerySeries)
+                            .filter(IndexImportQuerySeries.query_id == q_row.id)
+                            .all()
+                        )
+                        for lnk in linked:
+                            for mkt in ("_D", "_E", "_T"):
+                                if lnk.series_id.endswith(mkt):
+                                    market = mkt[1:]
+                                    break
+                except Exception:
+                    pass
+            ext_key = f"{parts[0]}.{parts[1]}.IND_PRIC_2021.N.{market}.{parts[2]}"
+            ext_url = url.replace(f"/{key_part}/", f"/{ext_key}/", 1)
+            res = _execute_sdmx_import(
+                ext_url,
+                dataflow_id,
+                ext_key,
+                db,
+                end_period_strategy=end_period_strategy,
+                start_period_strategy=start_period_strategy,
+            )
+            if query_id:
+                try:
+                    q_row = (
+                        db.query(IndexImportQuery)
+                        .filter(IndexImportQuery.id == uuid.UUID(query_id))
+                        .first()
+                    )
+                    if q_row:
+                        q_row.url = q_row.url.replace(f"/{key_part}/", f"/{ext_key}/", 1)
+                        q_row.key_part = ext_key
+                        db.commit()
+                except Exception:
+                    db.rollback()
+            return res
+        raise
+
+
 def _run_sdmx_import_job(
     url: str,
     dataflow_id: str,
@@ -961,69 +1035,15 @@ def _run_sdmx_import_job(
 
     db = SessionLocal()
     try:
-        try:
-            return _execute_sdmx_import(
-                url,
-                dataflow_id,
-                key_part,
-                db,
-                end_period_strategy=end_period_strategy,
-                start_period_strategy=start_period_strategy,
-            )
-        except HTTPException as e:
-            # Auto-upgrade per query PPI legacy a 3 dimensioni (es. M.IT.263 -> M.IT.IND_PRIC_2021.N.D.263)
-            if (
-                e.status_code == 422
-                and dataflow_id == "145_360_DF_DCSC_PREZZPIND_1_4"
-                and len(key_part.split(".")) == 3
-            ):
-                parts = key_part.split(".")
-                market = "D"
-                if query_id:
-                    try:
-                        q_row = (
-                            db.query(IndexImportQuery)
-                            .filter(IndexImportQuery.id == uuid.UUID(query_id))
-                            .first()
-                        )
-                        if q_row:
-                            linked = (
-                                db.query(IndexImportQuerySeries)
-                                .filter(IndexImportQuerySeries.query_id == q_row.id)
-                                .all()
-                            )
-                            for lnk in linked:
-                                for mkt in ("_D", "_E", "_T"):
-                                    if lnk.series_id.endswith(mkt):
-                                        market = mkt[1:]
-                                        break
-                    except Exception:
-                        pass
-                ext_key = f"{parts[0]}.{parts[1]}.IND_PRIC_2021.N.{market}.{parts[2]}"
-                ext_url = url.replace(f"/{key_part}/", f"/{ext_key}/", 1)
-                res = _execute_sdmx_import(
-                    ext_url,
-                    dataflow_id,
-                    ext_key,
-                    db,
-                    end_period_strategy=end_period_strategy,
-                    start_period_strategy=start_period_strategy,
-                )
-                if query_id:
-                    try:
-                        q_row = (
-                            db.query(IndexImportQuery)
-                            .filter(IndexImportQuery.id == uuid.UUID(query_id))
-                            .first()
-                        )
-                        if q_row:
-                            q_row.url = q_row.url.replace(f"/{key_part}/", f"/{ext_key}/", 1)
-                            q_row.key_part = ext_key
-                            db.commit()
-                    except Exception:
-                        db.rollback()
-                return res
-            raise
+        return _execute_sdmx_with_ppi_upgrade(
+            url,
+            dataflow_id,
+            key_part,
+            db,
+            end_period_strategy=end_period_strategy,
+            start_period_strategy=start_period_strategy,
+            query_id=query_id,
+        )
     except HTTPException as e:
         if isinstance(e.detail, dict):
             raise RuntimeError(json.dumps(e.detail, ensure_ascii=False))
@@ -1244,19 +1264,24 @@ def run_saved_queries_batch(payload: SavedQueryBatchRun):
                     if not q:
                         raise ValueError("query non trovata")
                     url, dataflow_id, key_part = _validate_sdmx_url(q.url)
-                    end_strategy = getattr(q, "end_period_strategy", "last_month_end") or "last_month_end"
+                    end_strategy = (
+                        getattr(q, "end_period_strategy", "last_month_end") or "last_month_end"
+                    )
                     start_strategy = getattr(q, "start_period_strategy", "fixed") or "fixed"
                     try:
-                        resolved_url, _ = resolve_sdmx_url_dates_both(url, end_strategy, start_strategy)
+                        resolved_url, _ = resolve_sdmx_url_dates_both(
+                            url, end_strategy, start_strategy
+                        )
                     except Exception:
                         resolved_url = url
-                    res = _execute_sdmx_import(
+                    res = _execute_sdmx_with_ppi_upgrade(
                         resolved_url,
                         dataflow_id,
                         key_part,
                         db,
                         end_period_strategy=end_strategy,
                         start_period_strategy=start_strategy,
+                        query_id=qid,
                     )
                     details = res.get("details") if isinstance(res, dict) else {}
                     added = int((details or {}).get("added", 0) or 0)
@@ -1345,7 +1370,7 @@ class SavedQuerySampleTest(BaseModel):
 
 @router.post("/saved-queries/test-sample", status_code=202)
 def test_saved_queries_sample(payload: SavedQuerySampleTest):
-    """Testa a campione fino a 3 query salvate contro ISTAT (solo status HTTP, senza importare dati).
+    """Testa a campione fino a 3 query salvate contro ISTAT (solo status HTTP).
 
     Rispetta il rate limit (max 3 query/minuto tramite _wait_rate_slot).
     """

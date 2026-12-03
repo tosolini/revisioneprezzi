@@ -309,7 +309,8 @@ def generate_report_v2(
 
     # Sezione 4: Indici ISTAT (incluse serie usate nel confronto: trasparenza legale)
     if selected_cycle is not None:
-        snap = selected_cycle.snapshot_json if isinstance(selected_cycle.snapshot_json, dict) else {}
+        raw_snap = selected_cycle.snapshot_json
+        snap = raw_snap if isinstance(raw_snap, dict) else {}
         saved_result = snap.get("result") if isinstance(snap.get("result"), dict) else None
     else:
         saved_result = v2_state.get("result") if isinstance(v2_state.get("result"), dict) else None

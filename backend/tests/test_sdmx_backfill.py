@@ -270,11 +270,22 @@ def test_run_saved_queries_batch_sequential(client, db, monkeypatch):
 
     def fake_exec(url, dataflow_id, key_part, session, **kwargs):
         called_urls.append(url)
-        return {"details": {"added": 2, "updated": 1, "skipped": 0, "errors": 0, "series_created": 0}}
+        return {
+            "details": {
+                "added": 2,
+                "updated": 1,
+                "skipped": 0,
+                "errors": 0,
+                "series_created": 0,
+            }
+        }
 
     monkeypatch.setattr(indices, "_execute_sdmx_import", fake_exec)
     try:
-        res = client.post("/api/v1/indices/saved-queries/run-batch", json={"query_ids": [str(q.id)]})
+        res = client.post(
+            "/api/v1/indices/saved-queries/run-batch",
+            json={"query_ids": [str(q.id)]},
+        )
         assert res.status_code == 202
         job_id = res.json()["job_id"]
         for _ in range(30):
@@ -288,7 +299,9 @@ def test_run_saved_queries_batch_sequential(client, db, monkeypatch):
         assert jr["result"]["updated"] == 1
         assert len(called_urls) == 1
     finally:
-        db.query(IndexImportQuery).filter(IndexImportQuery.id == q.id).delete(synchronize_session=False)
+        db.query(IndexImportQuery).filter(IndexImportQuery.id == q.id).delete(
+            synchronize_session=False
+        )
         db.commit()
 
 
@@ -343,5 +356,7 @@ def test_sample_saved_queries_status_check(client, db, monkeypatch):
         assert jr["result"]["results"][0]["status_code"] == 200
         assert jr["result"]["results"][0]["ok"] is True
     finally:
-        db.query(IndexImportQuery).filter(IndexImportQuery.id == q.id).delete(synchronize_session=False)
+        db.query(IndexImportQuery).filter(IndexImportQuery.id == q.id).delete(
+            synchronize_session=False
+        )
         db.commit()
