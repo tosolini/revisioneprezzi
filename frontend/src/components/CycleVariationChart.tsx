@@ -339,10 +339,19 @@ export default function CycleVariationChart({
             return (
               <g
                 key={c.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Apri ciclo #${c.sequence_no} (${formatFullMonth(c.comparison_period)})`}
                 style={{ cursor: 'pointer' }}
                 onMouseEnter={() => setHoveredId(c.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 onClick={() => void onSelectCycle(c)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    void onSelectCycle(c)
+                  }
+                }}
               >
                 {isSelected && (
                   <circle cx={cx} cy={cy} r={8.5} fill="none" stroke={color} strokeWidth={2} opacity={0.45} />
