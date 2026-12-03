@@ -211,3 +211,97 @@ def test_report_v2_cycle_formula_steps_fallback_from_snapshot(db):
         )
         db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
         db.commit()
+
+
+def test_composite_cycle_uses_weighted_variations_and_preserves_weights_in_report(db):
+    import uuid
+    from datetime import date
+    from app.api.v1.report_v2 import generate_report_v2
+    from app.models.case_file import CaseFile
+    from app.models.contract_context import ContractContext
+    from app.models.index_observation import IndexObservation
+    from app.models.index_series import IndexSeries
+    from app.models.revision_cycle import RevisionCycle
+    from app.models.revision_plan import RevisionPlan, RevisionPlanSeries
+    from app.models.revision_result import RevisionResult
+    from app.services.revision_plan_service import calculate_cycle
+
+    s1 = f"TEST_W1_{uuid.uuid4().hex[:6]}"
+    s2 = f"TEST_W2_{uuid.uuid4().hex[:6]}"
+    db.add_all([
+        IndexSeries(id=s1, name="Serie W1", source="TEST"),
+        IndexSeries(id=s2, name="Serie W2", source="TEST"),
+        IndexObservation(series_id=s1, ref_period=date(2025, 1, 1), value=100.0, is_definitive=True),
+        IndexObservation(series_id=s1, ref_period=date(2025, 8, 1), value=110.0, is_definitive=True),
+        IndexObservation(series_id=s2, ref_period=date(2025, 1, 1), value=200.0, is_definitive=True),
+        IndexObservation(series_id=s2, ref_period=date(2025, 8, 1), value=240.0, is_definitive=True),
+    ])
+
+    case = CaseFile(title="Composite cycle test", status="draft")
+    db.add(case)
+    db.flush()
+    db.add(ContractContext(case_id=case.id, contract_type="mixed"))
+    plan = RevisionPlan(
+        case_id=case.id,
+        frequency="monthly",
+        anchor_period=date(2025, 1, 1),
+        first_comparison_period=date(2025, 8, 1),
+        status="active",
+    )
+    db.add(plan)
+    db.flush()
+    db.add_all([
+        RevisionPlanSeries(plan_id=plan.id, series_id=s1, weight=70.0),
+        RevisionPlanSeries(plan_id=plan.id, series_id=s2, weight=30.0),
+    ])
+    cyc = RevisionCycle(
+        plan_id=plan.id,
+        case_id=case.id,
+        sequence_no=1,
+        base_period=date(2025, 1, 1),
+        comparison_period=date(2025, 8, 1),
+        amount=50000.0,
+        status="planned",
+    )
+    db.add(cyc)
+    db.commit()
+
+    try:
+        res = calculate_cycle(db, cyc)
+        assert res["status"] == "calculated"
+        # 0.70 * 10% + 0.30 * 20% = 13.0% (weighted_variations)
+        assert res["result"]["variation_percent"] == 13.0
+        assert res["result"]["weighted_component_variations"] is not None
+
+        rep = generate_report_v2(case.id, cycle=str(cyc.id), db=db)
+        indices_sec = next(s.data for s in rep.sections if s.title == "Indici ISTAT")
+        comps = {c["series_id"]: c for c in indices_sec["components"]}
+        assert comps[s1]["weight"] == 70.0
+        assert comps[s2]["weight"] == 30.0
+    finally:
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).update(
+            {"result_id": None}, synchronize_session=False
+        )
+        db.query(RevisionResult).filter(RevisionResult.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlanSeries).filter(RevisionPlanSeries.plan_id == plan.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(ContractContext).filter(ContractContext.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
+        db.query(IndexObservation).filter(IndexObservation.series_id.in_([s1, s2])).delete(
+            synchronize_session=False
+        )
+        db.query(IndexSeries).filter(IndexSeries.id.in_([s1, s2])).delete(
+            synchronize_session=False
+        )
+        db.commit()
