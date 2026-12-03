@@ -26,12 +26,21 @@ def submit(runner, url: str | None = None) -> dict:
             "status": "ready",
             "url": url,
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "progress": None,
             "result": None,
             "error": None,
         }
         _jobs[job["id"]] = job
     threading.Thread(target=_run, args=(job["id"], runner), daemon=True).start()
     return job
+
+
+def set_progress(job_id: str, progress: dict) -> None:
+    """Aggiorna lo stato di avanzamento di un job in esecuzione."""
+    with _lock:
+        job = _jobs.get(job_id)
+        if job is not None:
+            job["progress"] = progress
 
 
 def get(job_id: str) -> dict | None:

@@ -61,6 +61,6 @@ export function sdmxTemplateFor(indexType: ExplorerIndexType, code: string, freq
         ? `${prefix}.IT.N.${safeCode}`
         : indexType === "PC"
           ? `${prefix}.IT.85.4.${safeCode}`
-          : `${prefix}.IT.${safeCode}`
+          : `${prefix}.IT.IND_PRIC_2021.N.D.${safeCode}`
   return `https://esploradati.istat.it/SDMXWS/rest/data/IT1,${df},1.0/${key}/ALL/?detail=full&startPeriod=${start}&endPeriod=2026-03-31&dimensionAtObservation=TIME_PERIOD`
 }

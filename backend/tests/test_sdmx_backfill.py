@@ -87,7 +87,7 @@ def test_build_sdmx_url_other_explorers_unchanged():
         classification_ref="ppi",
         frequency="monthly",
     )
-    assert "/M.IT.263/ALL/" in build_sdmx_url(s_ppi)
+    assert "/M.IT.IND_PRIC_2021.N.D.263/ALL/" in build_sdmx_url(s_ppi)
 
     s_pps = IndexSeries(
         id="ISTAT_PS_BUSINESS_49",
@@ -205,4 +205,143 @@ def test_backfill_endpoint_rollback_on_save_error(client, db, monkeypatch):
             IndexImportQuerySeries.series_id == series_id
         ).delete(synchronize_session=False)
         db.query(IndexSeries).filter(IndexSeries.id == series_id).delete(synchronize_session=False)
+        db.commit()
+
+
+def test_backfill_and_by_group_altro_handles_null_classification_ref(client, db):
+    """Il gruppo 'altro' corrisponde a classification_ref IS NULL e non deve dare 422."""
+    series_id = "ISTAT_PPI_TESTALTRO99"
+    db.query(IndexImportQuerySeries).filter(
+        IndexImportQuerySeries.series_id == series_id
+    ).delete(synchronize_session=False)
+    db.query(IndexSeries).filter(IndexSeries.id == series_id).delete(synchronize_session=False)
+    db.commit()
+
+    db.add(
+        IndexSeries(
+            id=series_id,
+            name="Test Altro Null",
+            source="ISTAT",
+            classification_ref=None,
+            frequency="monthly",
+        )
+    )
+    db.commit()
+
+    try:
+        r_grp = client.get("/api/v1/indices/by-group/altro")
+        assert r_grp.status_code == 200
+        items = r_grp.json()
+        hit = next((x for x in items if x["id"] == series_id), None)
+        assert hit is not None
+        assert hit["sdmx_mappable"] is True
+
+        r_bf = client.post("/api/v1/indices/backfill-queries?classification_ref=altro&dry_run=true")
+        assert r_bf.status_code == 200
+        body = r_bf.json()
+        assert body["dry_run"] is True
+        assert body["backfilled"] >= 1
+    finally:
+        db.query(IndexImportQuerySeries).filter(
+            IndexImportQuerySeries.series_id == series_id
+        ).delete(synchronize_session=False)
+        db.query(IndexSeries).filter(IndexSeries.id == series_id).delete(synchronize_session=False)
+        db.commit()
+
+
+def test_run_saved_queries_batch_sequential(client, db, monkeypatch):
+    """Il batch esegue le query in sequenza tramite _execute_sdmx_import senza errori."""
+    import time
+    from app.api.v1 import indices
+    from app.models.index_import_query import IndexImportQuery
+
+    q = IndexImportQuery(
+        url="https://esploradati.istat.it/SDMXWS/rest/data/IT1,145_360_DF_DCSC_PREZZPIND_1_4,1.0/M.IT.263/ALL/?detail=full&startPeriod=2024-01-01&dimensionAtObservation=TIME_PERIOD&format=csv",
+        dataflow_id="145_360_DF_DCSC_PREZZPIND_1_4",
+        key_part="M.IT.263",
+        end_period_strategy="last_month_end",
+        start_period_strategy="fixed",
+    )
+    db.add(q)
+    db.commit()
+    db.refresh(q)
+
+    called_urls: list[str] = []
+
+    def fake_exec(url, dataflow_id, key_part, session, **kwargs):
+        called_urls.append(url)
+        return {"details": {"added": 2, "updated": 1, "skipped": 0, "errors": 0, "series_created": 0}}
+
+    monkeypatch.setattr(indices, "_execute_sdmx_import", fake_exec)
+    try:
+        res = client.post("/api/v1/indices/saved-queries/run-batch", json={"query_ids": [str(q.id)]})
+        assert res.status_code == 202
+        job_id = res.json()["job_id"]
+        for _ in range(30):
+            jr = client.get(f"/api/v1/indices/import-jobs/{job_id}").json()
+            if jr["status"] in ("done", "error"):
+                break
+            time.sleep(0.05)
+        assert jr["status"] == "done"
+        assert jr["result"]["succeeded"] == 1
+        assert jr["result"]["added"] == 2
+        assert jr["result"]["updated"] == 1
+        assert len(called_urls) == 1
+    finally:
+        db.query(IndexImportQuery).filter(IndexImportQuery.id == q.id).delete(synchronize_session=False)
+        db.commit()
+
+
+def test_sample_saved_queries_status_check(client, db, monkeypatch):
+    """Il test a campione limita a max 3 query e riporta status_code/ok per ciascuna."""
+    import time
+    from types import SimpleNamespace
+    from app.api.v1 import indices
+    from app.models.index_import_query import IndexImportQuery
+
+    q = IndexImportQuery(
+        url="https://esploradati.istat.it/SDMXWS/rest/data/IT1,145_360_DF_DCSC_PREZZPIND_1_4,1.0/M.IT.263/ALL/?detail=full&startPeriod=2024-01-01&dimensionAtObservation=TIME_PERIOD&format=csv",
+        dataflow_id="145_360_DF_DCSC_PREZZPIND_1_4",
+        key_part="M.IT.263",
+        end_period_strategy="last_month_end",
+        start_period_strategy="fixed",
+    )
+    db.add(q)
+    db.commit()
+    db.refresh(q)
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, headers=None):
+            return SimpleNamespace(status_code=200, text="TIME_PERIOD,OBS_VALUE\n2026-01,105.2\n")
+
+    monkeypatch.setattr(indices, "_wait_rate_slot", lambda max_wait=45.0: None)
+    monkeypatch.setattr(indices.httpx, "Client", FakeClient)
+
+    try:
+        res = client.post(
+            "/api/v1/indices/saved-queries/test-sample",
+            json={"query_ids": [str(q.id)], "sample_size": 3},
+        )
+        assert res.status_code == 202
+        job_id = res.json()["job_id"]
+        for _ in range(30):
+            jr = client.get(f"/api/v1/indices/import-jobs/{job_id}").json()
+            if jr["status"] in ("done", "error"):
+                break
+            time.sleep(0.05)
+        assert jr["status"] == "done"
+        assert jr["result"]["ok_count"] == 1
+        assert jr["result"]["results"][0]["status_code"] == 200
+        assert jr["result"]["results"][0]["ok"] is True
+    finally:
+        db.query(IndexImportQuery).filter(IndexImportQuery.id == q.id).delete(synchronize_session=False)
         db.commit()

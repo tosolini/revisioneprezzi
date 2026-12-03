@@ -259,6 +259,7 @@ def calculate_cycle(
         db.commit()
         return {"status": "waiting_data", "reason": result["error"]}
     # save RevisionResult linked to cycle
+    steps = result.get("steps")
     rr = RevisionResult(
         case_id=cycle.case_id,
         cycle_id=cycle.id,
@@ -269,7 +270,9 @@ def calculate_cycle(
         excess_percent=result.get("excess_percent"),
         recognition_percent=result.get("recognition_percent"),
         revision_amount=result.get("revision_amount"),
-        formula_detail=result.get("formula_detail"),
+        formula_detail=(
+            json.dumps(steps, ensure_ascii=False) if steps else result.get("formula_detail")
+        ),
         result_version=(
             db.query(RevisionResult).filter(RevisionResult.case_id == cycle.case_id).count() + 1
         ),
@@ -376,6 +379,7 @@ def recalculate_all_cycles(db: Session, case_id, default_amount: float | None = 
                 waiting += 1
                 db.commit()
                 continue
+            steps = result.get("steps")
             rr = RevisionResult(
                 case_id=cyc.case_id,
                 cycle_id=cyc.id,
@@ -386,7 +390,11 @@ def recalculate_all_cycles(db: Session, case_id, default_amount: float | None = 
                 excess_percent=result.get("excess_percent"),
                 recognition_percent=result.get("recognition_percent"),
                 revision_amount=result.get("revision_amount"),
-                formula_detail=result.get("formula_detail"),
+                formula_detail=(
+                    json.dumps(steps, ensure_ascii=False)
+                    if steps
+                    else result.get("formula_detail")
+                ),
                 result_version=(
                     db.query(RevisionResult).filter(RevisionResult.case_id == case_id).count() + 1
                 ),

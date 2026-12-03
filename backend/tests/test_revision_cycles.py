@@ -56,3 +56,139 @@ def test_generate_comparison_periods_annual():
 def test_generate_comparison_periods_monthly_cap():
     periods = generate_comparison_periods(date(2023, 1, 1), "monthly", date(2023, 4, 1))
     assert periods == [date(2023, 2, 1), date(2023, 3, 1), date(2023, 4, 1)]
+
+
+def test_report_v2_uses_selected_cycle_periods_and_amount(db):
+    import json
+    import uuid
+    from app.api.v1.report_v2 import generate_report_v2
+    from app.models.case_file import CaseFile
+    from app.models.revision_cycle import RevisionCycle
+    from app.models.revision_plan import RevisionPlan
+    from app.models.wizard_answer import WizardAnswer
+
+    case = CaseFile(title="Test ciclo report", status="draft")
+    db.add(case)
+    db.flush()
+
+    db.add(
+        WizardAnswer(
+            case_id=case.id,
+            step=0,
+            field_key="wizard_v2_state",
+            field_value=json.dumps(
+                {
+                    "amount": 100000,
+                    "base_period": "2024-01",
+                    "comparison_period": "2025-01",
+                    "result": {"base_value": 99.9, "comparison_value": 111.1},
+                }
+            ),
+        )
+    )
+    plan = RevisionPlan(
+        case_id=case.id,
+        frequency="annual",
+        anchor_period=date(2024, 1, 1),
+        first_comparison_period=date(2025, 1, 1),
+    )
+    db.add(plan)
+    db.flush()
+
+    cyc = RevisionCycle(
+        id=uuid.uuid4(),
+        plan_id=plan.id,
+        case_id=case.id,
+        sequence_no=2,
+        base_period=date(2024, 1, 1),
+        comparison_period=date(2026, 1, 1),
+        amount=45000.0,
+        status="planned",
+    )
+    db.add(cyc)
+    db.commit()
+
+    try:
+        rep = generate_report_v2(case.id, cycle=str(cyc.id), db=db)
+        amounts = next(s.data for s in rep.sections if s.title == "Importi e Date")
+        indices = next(s.data for s in rep.sections if s.title == "Indici ISTAT")
+        assert amounts["base_period"] == "2024-01-01"
+        assert amounts["comparison_period"] == "2026-01-01"
+        assert amounts["revisable_amount"] == 45000.0
+        assert indices["synthetic_index_base"] is None
+        assert indices["synthetic_index_comparison"] is None
+    finally:
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(synchronize_session=False)
+        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(synchronize_session=False)
+        db.query(WizardAnswer).filter(WizardAnswer.case_id == case.id).delete(synchronize_session=False)
+        db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
+        db.commit()
+
+
+def test_report_v2_cycle_formula_steps_fallback_from_snapshot(db):
+    import uuid
+    from app.api.v1.report_v2 import generate_report_v2
+    from app.models.case_file import CaseFile
+    from app.models.revision_cycle import RevisionCycle
+    from app.models.revision_plan import RevisionPlan
+    from app.models.revision_result import RevisionResult
+
+    case = CaseFile(title="Test ciclo steps", status="draft")
+    db.add(case)
+    db.flush()
+
+    plan = RevisionPlan(
+        case_id=case.id,
+        frequency="annual",
+        anchor_period=date(2024, 1, 1),
+        first_comparison_period=date(2025, 1, 1),
+    )
+    db.add(plan)
+    db.flush()
+
+    cyc_id = uuid.uuid4()
+    sample_steps = [
+        {"step": 1, "description": "Acquisizione indici", "formula": "It / I0", "result": "110 / 100"}
+    ]
+    cyc = RevisionCycle(
+        id=cyc_id,
+        plan_id=plan.id,
+        case_id=case.id,
+        sequence_no=1,
+        base_period=date(2024, 1, 1),
+        comparison_period=date(2025, 1, 1),
+        amount=50000.0,
+        status="calculated",
+        snapshot_json={"result": {"base_value": 100.0, "comparison_value": 110.0, "steps": sample_steps}},
+    )
+    db.add(cyc)
+    db.flush()
+
+    rr = RevisionResult(
+        case_id=case.id,
+        cycle_id=cyc.id,
+        base_value=100.0,
+        comparison_value=110.0,
+        variation_percent=10.0,
+        threshold_percent=5.0,
+        excess_percent=5.0,
+        recognition_percent=80.0,
+        revision_amount=2000.0,
+        formula_detail="Passo 1: testo legacy non JSON",
+        result_version=1,
+    )
+    db.add(rr)
+    db.commit()
+
+    try:
+        rep = generate_report_v2(case.id, cycle=str(cyc.id), db=db)
+        calc = next(s.data for s in rep.sections if s.title == "Risultato Calcolo")
+        assert len(calc["formula_steps"]) == 1
+        assert calc["formula_steps"][0]["step"] == 1
+        assert calc["formula_steps"][0]["description"] == "Acquisizione indici"
+    finally:
+        db.query(RevisionResult).filter(RevisionResult.case_id == case.id).delete(synchronize_session=False)
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(synchronize_session=False)
+        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(synchronize_session=False)
+        db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
+        db.commit()

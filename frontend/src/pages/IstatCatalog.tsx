@@ -41,6 +41,7 @@ interface Series {
   observation_count: number
   observations: Observation[]
   saved_query?: SavedQuery | null
+  sdmx_mappable?: boolean
   ateco_label?: string | null
   ecoicop_label?: string | null
 }
@@ -581,9 +582,40 @@ export default function IstatCatalog() {
   const [manageTarget, setManageTarget] = useState<SavedQuery | null>(null)
   const [runState, setRunState] = useState<{ query: SavedQuery; status: 'running' | 'done' | 'error'; message?: string } | null>(null)
   const [backfilling, setBackfilling] = useState(false)
-  const [backfillMessage, setBackfillMessage] = useState<string | null>(null)
+  const [backfillResult, setBackfillResult] = useState<{
+    status: 'done' | 'error'
+    text: string
+    skipped?: Array<{ id: string; reason: string }>
+    queryIds?: string[]
+  } | null>(null)
+  const [showSkippedDetails, setShowSkippedDetails] = useState(false)
   const [backfillConfirmOpen, setBackfillConfirmOpen] = useState(false)
   const [backfillOverwrite, setBackfillOverwrite] = useState(false)
+  const [backfillPreview, setBackfillPreview] = useState<{
+    loading: boolean
+    backfilled: number
+    total: number
+    skipped: Array<{ id: string; reason: string }>
+    error?: string
+  } | null>(null)
+  const [batchState, setBatchState] = useState<{
+    running: boolean
+    text?: string
+    error?: string
+  } | null>(null)
+  const [sampleState, setSampleState] = useState<{
+    running: boolean
+    text?: string
+    error?: string
+    results?: Array<{
+      query_id: string
+      dataflow_id: string | null
+      key_part: string | null
+      status_code: number | null
+      ok: boolean
+      detail: string
+    }>
+  } | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [showMissingOnly, setShowMissingOnly] = useState(false)
   const [searchResults, setSearchResults] = useState<SearchHit[]>([])
@@ -593,7 +625,11 @@ export default function IstatCatalog() {
   const sdmxDeepLinkOpened = useRef(false)
   const searchActive = searchQuery.trim().length > 0
   const missingQueriesCount = useMemo(() => seriesList.reduce((acc, s) => acc + (s.saved_query ? 0 : 1), 0), [seriesList])
-  const noMissingAndNoOverwrite = missingQueriesCount === 0 && !backfillOverwrite
+  const mappableMissingCount = useMemo(
+    () => seriesList.reduce((acc, s) => acc + (!s.saved_query && s.sdmx_mappable !== false ? 1 : 0), 0),
+    [seriesList],
+  )
+  const noMissingAndNoOverwrite = mappableMissingCount === 0 && !backfillOverwrite
   const visibleSeriesList = showMissingOnly ? seriesList.filter(s => !s.saved_query) : seriesList
   const visibleGroups = groups.filter(g => g.observation_count > 0)
   const [searchParams] = useSearchParams()
@@ -636,29 +672,176 @@ export default function IstatCatalog() {
     }
   }
 
+  const loadBackfillPreview = async (overwrite: boolean) => {
+    if (!selectedGroup) return
+    setBackfillPreview({ loading: true, backfilled: 0, total: 0, skipped: [] })
+    try {
+      const q = `/api/v1/indices/backfill-queries?classification_ref=${encodeURIComponent(selectedGroup)}&dry_run=true${overwrite ? '&overwrite=true' : ''}`
+      const res = await fetch(q, { method: 'POST' })
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      const j = await res.json() as { total: number; backfilled: number; skipped: Array<{ id: string; reason: string }> }
+      setBackfillPreview({ loading: false, total: j.total, backfilled: j.backfilled, skipped: j.skipped || [] })
+    } catch (e: unknown) {
+      setBackfillPreview({
+        loading: false,
+        total: 0,
+        backfilled: 0,
+        skipped: [],
+        error: e instanceof Error ? e.message : String(e),
+      })
+    }
+  }
+
+  const openBackfillModal = (overwrite: boolean) => {
+    setBackfillOverwrite(overwrite)
+    setBackfillConfirmOpen(true)
+    void loadBackfillPreview(overwrite)
+  }
+
   const handleBackfill = async () => {
     if (!selectedGroup || backfilling) return
     if (noMissingAndNoOverwrite) {
       setBackfillConfirmOpen(false)
-      setBackfillMessage('Nessuna query mancante da popolare nel gruppo selezionato.')
+      setBackfillResult({ status: 'done', text: 'Nessuna query mappabile mancante nel gruppo selezionato.' })
       return
     }
     setBackfillConfirmOpen(false)
     setBackfilling(true)
-    setBackfillMessage(null)
+    setBackfillResult(null)
+    setShowSkippedDetails(false)
+    setBatchState(null)
     try {
       const q = `/api/v1/indices/backfill-queries?classification_ref=${encodeURIComponent(selectedGroup)}${backfillOverwrite ? '&overwrite=true' : ''}`
       const res = await fetch(q, { method: 'POST' })
       if (!res.ok) throw new Error(await parseErrorDetail(res))
-      const j = await res.json() as { total: number; backfilled: number; skipped: Array<{id:string;reason:string}> }
-      setBackfillMessage(`${backfillOverwrite ? 'Aggiornate' : 'Popolate'} ${j.backfilled}/${j.total} query (skipped ${j.skipped.length}).`)
+      const j = await res.json() as {
+        total: number
+        backfilled: number
+        skipped: Array<{ id: string; reason: string }>
+        query_ids?: string[]
+      }
+      setBackfillResult({
+        status: 'done',
+        text: `${backfillOverwrite ? 'Aggiornate' : 'Popolate'} ${j.backfilled} serie su ${j.total} (saltate ${j.skipped.length}).`,
+        skipped: j.skipped || [],
+        queryIds: j.query_ids || [],
+      })
       setReloadKey(k => k + 1)
-      // ricarica cache ricerca se presente
-      setSearchGroupCache(c => { const n={...c}; delete n[selectedGroup]; return n })
+      setSearchGroupCache(c => { const n = { ...c }; delete n[selectedGroup]; return n })
     } catch (e: unknown) {
-      setBackfillMessage(e instanceof Error ? e.message : String(e))
+      setBackfillResult({ status: 'error', text: e instanceof Error ? e.message : String(e) })
     } finally {
       setBackfilling(false)
+    }
+  }
+
+  const handleRunBatch = async (queryIds: string[]) => {
+    if (!queryIds.length || batchState?.running) return
+    setBatchState({ running: true, text: `Avvio coda su ${queryIds.length} query (max 3/min)...` })
+    try {
+      const res = await fetch('/api/v1/indices/saved-queries/run-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query_ids: queryIds }),
+      })
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      const { job_id } = await res.json() as { job_id: string }
+      const deadline = Date.now() + Math.max(15 * 60 * 1000, queryIds.length * 30 * 1000)
+      while (Date.now() < deadline) {
+        await new Promise<void>(r => setTimeout(r, 2500))
+        const jr = await fetch(`/api/v1/indices/import-jobs/${encodeURIComponent(job_id)}`)
+        if (!jr.ok) throw new Error('Errore nel controllo stato batch')
+        const job = await jr.json() as {
+          status: string
+          error?: string | null
+          progress?: { done: number; total: number; succeeded: number; failed: number; added: number; updated: number } | null
+          result?: { total: number; succeeded: number; failed: number; added: number; updated: number } | null
+        }
+        if (job.progress) {
+          const p = job.progress
+          setBatchState({
+            running: true,
+            text: `Esecuzione ${p.done}/${p.total} (ok: ${p.succeeded}, errori: ${p.failed}, +${p.added} aggiunte, ${p.updated} aggiornate)...`,
+          })
+        }
+        if (job.status === 'done') {
+          const r = job.result
+          setBatchState({
+            running: false,
+            text: r
+              ? `Verifica completata: ${r.succeeded}/${r.total} riuscite, ${r.failed} fallite (+${r.added} aggiunte, ${r.updated} aggiornate).`
+              : 'Verifica completata.',
+          })
+          setReloadKey(k => k + 1)
+          return
+        }
+        if (job.status === 'error') {
+          throw new Error(job.error || 'Errore esecuzione batch')
+        }
+      }
+      throw new Error('Tempo scaduto durante esecuzione batch')
+    } catch (e: unknown) {
+      setBatchState({ running: false, error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  const handleTestSample = async (queryIds: string[]) => {
+    if (!queryIds.length || sampleState?.running) return
+    const count = Math.min(3, queryIds.length)
+    setSampleState({ running: true, text: `Test a campione su ${count} query (max 3/min)...` })
+    try {
+      const res = await fetch('/api/v1/indices/saved-queries/test-sample', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query_ids: queryIds, sample_size: count }),
+      })
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      const { job_id } = await res.json() as { job_id: string }
+      const deadline = Date.now() + 5 * 60 * 1000
+      while (Date.now() < deadline) {
+        await new Promise<void>(r => setTimeout(r, 2000))
+        const jr = await fetch(`/api/v1/indices/import-jobs/${encodeURIComponent(job_id)}`)
+        if (!jr.ok) throw new Error('Errore controllo test a campione')
+        const job = await jr.json() as {
+          status: string
+          error?: string | null
+          progress?: { done: number; total: number; ok_count: number; error_count: number } | null
+          result?: {
+            total: number
+            ok_count: number
+            error_count: number
+            results: Array<{
+              query_id: string
+              dataflow_id: string | null
+              key_part: string | null
+              status_code: number | null
+              ok: boolean
+              detail: string
+            }>
+          } | null
+        }
+        if (job.progress) {
+          setSampleState({
+            running: true,
+            text: `Test a campione ${job.progress.done}/${job.progress.total} (200 OK: ${job.progress.ok_count}, errori: ${job.progress.error_count})...`,
+          })
+        }
+        if (job.status === 'done') {
+          const r = job.result
+          setSampleState({
+            running: false,
+            text: r ? `Test a campione completato: ${r.ok_count}/${r.total} con HTTP 200 OK.` : 'Test completato.',
+            results: r?.results || [],
+          })
+          return
+        }
+        if (job.status === 'error') {
+          throw new Error(job.error || 'Errore test a campione')
+        }
+      }
+      throw new Error('Tempo scaduto durante il test a campione')
+    } catch (e: unknown) {
+      setSampleState({ running: false, error: e instanceof Error ? e.message : String(e) })
     }
   }
 
@@ -740,19 +923,19 @@ export default function IstatCatalog() {
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             {selectedGroup && (
-              missingQueriesCount > 0 ? (
+              mappableMissingCount > 0 ? (
                 <button
-                  onClick={() => { setBackfillOverwrite(false); setBackfillConfirmOpen(true) }}
+                  onClick={() => openBackfillModal(false)}
                   disabled={backfilling}
                   style={{
                     padding: '10px 20px', borderRadius: 8, border: '1px solid var(--color-warning, #d97706)',
                     background: 'var(--color-bg-card)', color: 'var(--color-warning, #d97706)', cursor: 'pointer', fontSize: 14, fontWeight: 600,
                     opacity: backfilling ? 0.6 : 1,
                   }}
-                >{backfilling ? 'Popolamento...' : `Popola query mancanti (${missingQueriesCount})`}</button>
+                >{backfilling ? 'Popolamento...' : `Popola query mancanti (${mappableMissingCount})`}</button>
               ) : seriesList.length > 0 ? (
                 <button
-                  onClick={() => { setBackfillOverwrite(true); setBackfillConfirmOpen(true) }}
+                  onClick={() => openBackfillModal(true)}
                   disabled={backfilling}
                   style={{
                     padding: '10px 20px', borderRadius: 8, border: '1px solid var(--color-border)',
@@ -853,13 +1036,115 @@ export default function IstatCatalog() {
         background: 'var(--color-bg-card)', padding: 24, borderRadius: 12,
         boxShadow: '0 1px 3px var(--color-shadow)',
       }}>
-        {backfillMessage && (
+        {backfillResult && (
           <div style={{
-            padding: '8px 12px', borderRadius: 8, marginBottom: 12, fontSize: 13, whiteSpace: 'pre-wrap',
-            background: backfillMessage.startsWith('Popolate') ? 'var(--color-bg-success)' : 'var(--color-bg-error)',
-            color: backfillMessage.startsWith('Popolate') ? 'var(--color-text-success)' : 'var(--color-text-error)',
+            padding: '10px 14px', borderRadius: 8, marginBottom: 12, fontSize: 13,
+            background: backfillResult.status === 'done' ? 'var(--color-bg-success)' : 'var(--color-bg-error)',
+            color: backfillResult.status === 'done' ? 'var(--color-text-success)' : 'var(--color-text-error)',
           }}>
-            {backfillMessage}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <span>{backfillResult.text}</span>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {backfillResult.skipped && backfillResult.skipped.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSkippedDetails(v => !v)}
+                    style={{
+                      padding: '3px 8px', borderRadius: 6, border: '1px solid currentColor',
+                      background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 11, fontWeight: 600,
+                    }}
+                  >
+                    {showSkippedDetails ? 'Nascondi saltate' : `Vedi saltate (${backfillResult.skipped.length})`}
+                  </button>
+                )}
+                {backfillResult.queryIds && backfillResult.queryIds.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={sampleState?.running || batchState?.running}
+                      onClick={() => void handleTestSample(backfillResult.queryIds!)}
+                      style={{
+                        padding: '4px 10px', borderRadius: 6, border: '1px solid currentColor',
+                        background: 'var(--color-bg-card)', color: 'var(--color-text-primary)',
+                        cursor: (sampleState?.running || batchState?.running) ? 'not-allowed' : 'pointer', fontSize: 11, fontWeight: 600,
+                        opacity: (sampleState?.running || batchState?.running) ? 0.6 : 1,
+                      }}
+                    >
+                      {sampleState?.running
+                        ? 'Test in corso...'
+                        : `Test a campione (${Math.min(3, backfillResult.queryIds.length)})`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchState?.running || sampleState?.running}
+                      onClick={() => void handleRunBatch(backfillResult.queryIds!)}
+                      style={{
+                        padding: '4px 10px', borderRadius: 6, border: 'none',
+                        background: 'var(--color-primary)', color: 'var(--color-primary-text)',
+                        cursor: (batchState?.running || sampleState?.running) ? 'not-allowed' : 'pointer', fontSize: 11, fontWeight: 600,
+                        opacity: (batchState?.running || sampleState?.running) ? 0.6 : 1,
+                      }}
+                    >
+                      {batchState?.running
+                        ? 'Coda in corso...'
+                        : `Verifica e scarica in coda (${backfillResult.queryIds.length} query · ~${Math.max(1, Math.ceil((backfillResult.queryIds.length * 20) / 60))} min)`}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+            {showSkippedDetails && backfillResult.skipped && backfillResult.skipped.length > 0 && (
+              <div style={{ marginTop: 8, maxHeight: 140, overflowY: 'auto', fontSize: 11, fontFamily: 'monospace', opacity: 0.9 }}>
+                {backfillResult.skipped.slice(0, 50).map((sk, i) => (
+                  <div key={i}>{sk.id}: {sk.reason}</div>
+                ))}
+                {backfillResult.skipped.length > 50 && (
+                  <div>… e altre {backfillResult.skipped.length - 50} serie</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {batchState && (
+          <div style={{
+            padding: '8px 12px', borderRadius: 8, marginBottom: 12, fontSize: 13,
+            background: batchState.error ? 'var(--color-bg-error)' : batchState.running ? 'var(--color-bg-offset)' : 'var(--color-bg-success)',
+            color: batchState.error ? 'var(--color-text-error)' : batchState.running ? 'var(--color-text-secondary)' : 'var(--color-text-success)',
+          }}>
+            {batchState.error || batchState.text}
+          </div>
+        )}
+        {sampleState && (
+          <div style={{
+            padding: '10px 14px', borderRadius: 8, marginBottom: 12, fontSize: 13,
+            background: sampleState.error ? 'var(--color-bg-error)' : sampleState.running ? 'var(--color-bg-offset)' : 'var(--color-bg-card)',
+            border: '1px solid var(--color-border-light)',
+            color: sampleState.error ? 'var(--color-text-error)' : 'var(--color-text-primary)',
+          }}>
+            <div style={{ fontWeight: 600 }}>{sampleState.error || sampleState.text}</div>
+            {sampleState.results && sampleState.results.length > 0 && (
+              <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontFamily: 'monospace' }}>
+                {sampleState.results.map(r => (
+                  <div key={r.query_id} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        padding: '1px 6px',
+                        borderRadius: 999,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        background: r.ok ? 'var(--color-bg-success)' : 'var(--color-bg-error)',
+                        color: r.ok ? 'var(--color-text-success)' : 'var(--color-text-error)',
+                      }}
+                    >
+                      {r.status_code != null ? `HTTP ${r.status_code}` : 'ERR'}
+                    </span>
+                    <span>{r.dataflow_id || '—'}</span>
+                    <span style={{ color: 'var(--color-text-muted)' }}>{r.key_part || ''}</span>
+                    <span>{r.detail}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
         {runState && (
@@ -1222,16 +1507,34 @@ export default function IstatCatalog() {
                 ? `Rigenerare le query SDMX per tutte le ${seriesList.length} serie del gruppo "${GROUP_LABELS[selectedGroup] || selectedGroup}"? Le query esistenti verranno aggiornate con il formato template corrente.`
                 : `Popolare ${missingQueriesCount} query SDMX mancanti per il gruppo "${GROUP_LABELS[selectedGroup] || selectedGroup}"? Verranno create le query senza scaricare dati.`}
             </p>
-            <div style={{ marginBottom: 16 }}>
+            <div style={{ marginBottom: 12 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', color: 'var(--color-text-secondary)' }}>
                 <input
                   type="checkbox"
                   checked={backfillOverwrite}
-                  onChange={e => setBackfillOverwrite(e.target.checked)}
+                  onChange={e => {
+                    const next = e.target.checked
+                    setBackfillOverwrite(next)
+                    void loadBackfillPreview(next)
+                  }}
                 />
                 <span>Sovrascrivi query esistenti con i template correnti</span>
               </label>
             </div>
+            {backfillPreview && (
+              <div style={{ marginBottom: 12, padding: '8px 10px', borderRadius: 8, background: 'var(--color-bg-muted)', fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                {backfillPreview.loading ? (
+                  <span>Calcolo anteprima...</span>
+                ) : backfillPreview.error ? (
+                  <span style={{ color: 'var(--color-text-error)' }}>{backfillPreview.error}</span>
+                ) : (
+                  <div>
+                    <div>Serie predicibili: <strong>{backfillPreview.backfilled}</strong> / {backfillPreview.total}</div>
+                    <div>Non mappabili / saltate: <strong>{backfillPreview.skipped.length}</strong></div>
+                  </div>
+                )}
+              </div>
+            )}
             {noMissingAndNoOverwrite && (
               <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--color-warning, #d97706)' }}>
                 Tutte le serie hanno già una query salvata. Seleziona &quot;Sovrascrivi query esistenti&quot; per rigenerarle.
