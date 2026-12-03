@@ -228,14 +228,24 @@ def test_composite_cycle_uses_weighted_variations_and_preserves_weights_in_repor
 
     s1 = f"TEST_W1_{uuid.uuid4().hex[:6]}"
     s2 = f"TEST_W2_{uuid.uuid4().hex[:6]}"
-    db.add_all([
-        IndexSeries(id=s1, name="Serie W1", source="TEST"),
-        IndexSeries(id=s2, name="Serie W2", source="TEST"),
-        IndexObservation(series_id=s1, ref_period=date(2025, 1, 1), value=100.0, is_definitive=True),
-        IndexObservation(series_id=s1, ref_period=date(2025, 8, 1), value=110.0, is_definitive=True),
-        IndexObservation(series_id=s2, ref_period=date(2025, 1, 1), value=200.0, is_definitive=True),
-        IndexObservation(series_id=s2, ref_period=date(2025, 8, 1), value=240.0, is_definitive=True),
-    ])
+    db.add_all(
+        [
+            IndexSeries(id=s1, name="Serie W1", source="TEST"),
+            IndexSeries(id=s2, name="Serie W2", source="TEST"),
+            IndexObservation(
+                series_id=s1, ref_period=date(2025, 1, 1), value=100.0, is_definitive=True
+            ),
+            IndexObservation(
+                series_id=s1, ref_period=date(2025, 8, 1), value=110.0, is_definitive=True
+            ),
+            IndexObservation(
+                series_id=s2, ref_period=date(2025, 1, 1), value=200.0, is_definitive=True
+            ),
+            IndexObservation(
+                series_id=s2, ref_period=date(2025, 8, 1), value=240.0, is_definitive=True
+            ),
+        ]
+    )
 
     case = CaseFile(title="Composite cycle test", status="draft")
     db.add(case)
