@@ -34,7 +34,7 @@ Se abbiamo più indici richiesti dal CPV, dobbiamo ripetere la procedura per ogn
 
 ## Avvio della procedura di calcolo
 
-Possiamo procedere alla creazione di una nuova pratica sotto “Dashboard” e quindi tasto **“+ Nuova Pratica”**.
+Possiamo procedere alla creazione di una nuova pratica sotto “Dashboard” con il tasto **“+ Nuova Pratica”**, che apre una finestra modale dedicata (senza spostare l'elenco delle pratiche esistenti). Dalla stessa Dashboard è inoltre disponibile il tasto **“Duplica”** su ogni pratica per copiarne i dati di apertura e il tipo contratto e ripartire direttamente dal Passo 2.
 
 La prima schermata chiede una serie di dati, per lo più opzionali. Se li compilate questi verranno riportati sulla scheda finale stampabile. Obbligatorio solo il “titolo della pratica”. E’ possibile anche fornire il docx o il pdf della pratica dove sono presenti il CPV, Cig, Cup eccetera, è un servizio sperimentale e potrebbe non funzionare. 
 
@@ -47,13 +47,15 @@ La schermata successiva ci porta alla scelta della tipologia di tipo di contratt
 ![](screenshots/tipo_contratto.jpeg)
 
 
-Il passaggio numero due, è quello relativo all’indicazione del CPV. Attraverso la procedura possiamo richiamarlo per numero o per descrizione. Se questo ricade dentro la classificazione prevista dalla legge, ovvero le tabelle D2 o D3, **compilerà automaticamente** i codici ATECO dal testo contrattuale. 
+Il passaggio numero due, per **Servizi, Forniture e Misti**, è quello relativo all’indicazione del CPV. Attraverso la procedura possiamo richiamarlo per numero o per descrizione. Se questo ricade dentro la classificazione prevista dalla legge, ovvero le tabelle D2 o D3, **compilerà automaticamente** i codici ATECO dal testo contrattuale. 
 
 Rimarrà in carico all’utente la ripartizione, se i codici sono più di uno, dei pesi in percentuale sulla suddivisione economica del contratto.
 
+Per i contratti di **Lavori**, il passaggio numero due propone la selezione delle **TOL** (Tipologie Omogenee Lavorazioni, obbligatorie per le procedure avviate dalla pubblicazione del D.M. MIT 743/2026). Per bandi o affidamenti precedenti è disponibile l'opzione **“Procedura antecedente al D.M. MIT 743/2026 (senza TOL)”**, che consente di cercare e selezionare direttamente la serie ISTAT di riferimento.
+
 ![](screenshots/cpv.jpeg)
 
-Il passaggio numero tre chiede l’importo su cui stiamo calcolando la rivalutazione e i riferimenti temporali. Mentre il  passaggio numero quattro è quello del controllo finale in vista del calcolo.
+Il passaggio numero tre chiede l’importo su cui stiamo calcolando la rivalutazione e i riferimenti temporali (i pulsanti calendario sulle date permettono di selezionare rapidamente **anno** e **mese** cliccando sull'intestazione o usando le doppie frecce). Mentre il passaggio numero quattro è quello del controllo finale in vista del calcolo.
 
 Qui potremo trovarci davanti a due situazioni. Se abbiamo fatto l’approvvigionamento dei dati ISTAT, come spiegato all’inizio della guida, avremo tutto verde, in caso contrario verranno emessi degli allarmi, **NON BLOCCANTI**, che ci avvisano di una o più possibili criticità. Elencandole opportunamente nel merito del problema riscontrato.
 

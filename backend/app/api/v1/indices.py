@@ -456,7 +456,7 @@ def _save_import_query(
     series_ids: list[str],
     end_period_strategy: str | None = None,
     start_period_strategy: str | None = None,
-) -> None:
+) -> IndexImportQuery:
     """Salva (o aggiorna) la query SDMX appena importata e i link alle serie.
 
     Una riga per URL normalizzata: i run successivi riusano la stessa riga
@@ -495,6 +495,7 @@ def _save_import_query(
     for series_id in series_ids:
         db.add(IndexImportQuerySeries(query_id=q.id, series_id=series_id))
     db.commit()
+    return q
 
 
 def _get_saved_query_or_404(db: Session, query_id: str) -> IndexImportQuery:
@@ -993,7 +994,12 @@ def _execute_sdmx_with_ppi_upgrade(
                                     market = mkt[1:]
                                     break
                 except Exception:
-                    pass
+                    logging.getLogger("indices").debug(
+                        "PPI market lookup failed for query_id=%s, using default market=%s",
+                        query_id,
+                        market,
+                        exc_info=True,
+                    )
             ext_key = f"{parts[0]}.{parts[1]}.IND_PRIC_2021.N.{market}.{parts[2]}"
             ext_url = url.replace(f"/{key_part}/", f"/{ext_key}/", 1)
             res = _execute_sdmx_import(

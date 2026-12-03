@@ -62,6 +62,62 @@ def test_wizard_save_and_read(client):
     assert body["state"]["current_step"] == 2
 
 
+def test_duplicate_case_preserves_opening_and_step1(client):
+    create = client.post(
+        "/api/v1/cases",
+        json={
+            "title": "Appalto Mensa",
+            "created_by": "Mario Rossi",
+            "cig": "Z12345678A",
+            "stazione_appaltante": "Comune Test",
+            "cup": "B12C24000010001",
+            "notes": "Nota originale",
+        },
+    )
+    assert create.status_code == 201
+    cid = create.json()["id"]
+
+    meta_put = client.put(
+        f"/api/v1/cases/{cid}/practice-meta",
+        json={"lotto": "Lotto 1", "operatore_economico": "Acme Srl"},
+    )
+    assert meta_put.status_code == 200
+
+    wiz_put = client.put(
+        f"/api/v1/cases/{cid}/wizard-v2",
+        json={
+            "current_step": 4,
+            "contract_type": "services",
+            "is_duration_contract": True,
+            "instant_execution": False,
+            "amount": 120000.0,
+        },
+    )
+    assert wiz_put.status_code == 200
+
+    dup_resp = client.post(f"/api/v1/cases/{cid}/duplicate")
+    assert dup_resp.status_code == 201
+    dup = dup_resp.json()
+    assert dup["id"] != cid
+    assert dup["title"] == "Appalto Mensa (copia)"
+    assert dup["cig"] == "Z12345678A"
+    assert dup["stazione_appaltante"] == "Comune Test"
+    assert dup["cup"] == "B12C24000010001"
+    assert dup["status"] == "draft"
+    assert dup["current_step"] == 2
+
+    dup_meta = client.get(f"/api/v1/cases/{dup['id']}/practice-meta").json()
+    assert dup_meta["lotto"] == "Lotto 1"
+    assert dup_meta["operatore_economico"] == "Acme Srl"
+
+    dup_wiz = client.get(f"/api/v1/cases/{dup['id']}/wizard-v2").json()["state"]
+    assert dup_wiz["current_step"] == 2
+    assert dup_wiz["contract_type"] == "services"
+    assert dup_wiz["is_duration_contract"] is True
+    assert dup_wiz["instant_execution"] is False
+    assert dup_wiz["amount"] == 0.0
+
+
 def test_classify_endpoint(client):
     resp = client.post(
         "/api/v1/classify", json={"cpv_primary": "90910000-9", "contract_type": "service"}

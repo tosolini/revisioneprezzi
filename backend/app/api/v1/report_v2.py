@@ -193,12 +193,27 @@ def generate_report_v2(
                 }
             )
 
-        classification_data = {
-            "type": "TOL",
-            "items": tol_details,
-            "total_weight": sum(t["weight_percent"] for t in tol_details),
-            "total_amount": total_amount,
-        }
+        if tol_details:
+            classification_data = {
+                "type": "TOL",
+                "items": tol_details,
+                "total_weight": sum(t["weight_percent"] for t in tol_details),
+                "total_amount": total_amount,
+            }
+        else:
+            indices_cfg = v2_state.get("indices_config")
+            pre_tol_sid = (
+                indices_cfg.get("single_series_id")
+                if isinstance(indices_cfg, dict)
+                else None
+            )
+            classification_data = {
+                "type": "PRE_TOL",
+                "series_id": pre_tol_sid,
+                "description": "Procedura antecedente al D.M. MIT 743/2026 (senza TOL)",
+                "items": [],
+                "total_amount": total_amount,
+            }
     else:
         # Recupera CPV assignments
         cpv_assignments = db.query(CpvAssignment).filter(CpvAssignment.case_id == case_id).all()

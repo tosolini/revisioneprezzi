@@ -1,3 +1,4 @@
+import json
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -5,8 +6,10 @@ from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.api.v1.wizard_v2 import WizardV2State, normalize_contract_type
 from app.core.database import get_db
 from app.models.case_file import CaseFile
+from app.models.contract_context import ContractContext
 from app.models.wizard_answer import WizardAnswer
 from app.schemas.case import CaseCreate, CaseListResponse, CaseResponse, CaseUpdate
 
@@ -163,3 +166,103 @@ def save_practice_meta(case_id: UUID, payload: PracticeMetaSave, db: Session = D
             )
     db.commit()
     return get_practice_meta(case_id, db)
+
+
+@router.post("/{case_id}/duplicate", response_model=CaseResponse, status_code=201)
+def duplicate_case(case_id: UUID, db: Session = Depends(get_db)):
+    """Duplica i dati di apertura e passo 1 della pratica, ripartendo dal passo 2."""
+    src = db.query(CaseFile).filter(CaseFile.id == case_id).first()
+    if not src:
+        raise HTTPException(status_code=404, detail="Case not found")
+
+    src_blob_row = (
+        db.query(WizardAnswer)
+        .filter(
+            WizardAnswer.case_id == case_id,
+            WizardAnswer.step == 0,
+            WizardAnswer.field_key == "wizard_v2_state",
+        )
+        .first()
+    )
+    contract_type = ""
+    is_duration_contract: bool | None = None
+    instant_execution: bool | None = None
+
+    if src_blob_row and src_blob_row.field_value:
+        try:
+            src_state = json.loads(src_blob_row.field_value)
+            if isinstance(src_state, dict):
+                contract_type = normalize_contract_type(src_state.get("contract_type"))
+                is_duration_contract = src_state.get("is_duration_contract")
+                instant_execution = src_state.get("instant_execution")
+        except (json.JSONDecodeError, TypeError, ValueError):
+            # Invalid or incompatible serialized state: keep fallback to ContractContext.
+            pass
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="Failed to parse wizard state") from exc
+
+    if not contract_type:
+        src_ctx = db.query(ContractContext).filter(ContractContext.case_id == case_id).first()
+        if src_ctx:
+            contract_type = normalize_contract_type(src_ctx.contract_type)
+            if is_duration_contract is None:
+                is_duration_contract = src_ctx.is_duration_contract
+            if instant_execution is None:
+                instant_execution = src_ctx.instant_execution
+
+    target_step = 2 if contract_type else 1
+
+    new_case = CaseFile(
+        title=f"{src.title} (copia)",
+        created_by=src.created_by,
+        cig=src.cig,
+        stazione_appaltante=src.stazione_appaltante,
+        cup=src.cup,
+        notes=src.notes,
+        status="draft",
+        current_step=target_step,
+    )
+    db.add(new_case)
+    db.flush()
+
+    meta = get_practice_meta(case_id, db)
+    for key in ("lotto", "operatore_economico"):
+        val = meta.get(key)
+        if val:
+            db.add(
+                WizardAnswer(
+                    case_id=new_case.id,
+                    step=0,
+                    field_key=key,
+                    field_value=val,
+                )
+            )
+
+    new_state = WizardV2State(
+        current_step=target_step,
+        contract_type=contract_type,
+        is_duration_contract=is_duration_contract,
+        instant_execution=instant_execution,
+    )
+    db.add(
+        WizardAnswer(
+            case_id=new_case.id,
+            step=0,
+            field_key="wizard_v2_state",
+            field_value=new_state.model_dump_json(),
+        )
+    )
+
+    if contract_type:
+        db.add(
+            ContractContext(
+                case_id=new_case.id,
+                contract_type=contract_type,
+                is_duration_contract=is_duration_contract,
+                instant_execution=instant_execution,
+            )
+        )
+
+    db.commit()
+    db.refresh(new_case)
+    return new_case

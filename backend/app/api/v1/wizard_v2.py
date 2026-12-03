@@ -57,6 +57,7 @@ class WizardV2State(BaseModel):
     contract_end_date: str | None = None
     duration_months: int | None = None
     tol_selections: list[TolSelectionSchema] = []
+    works_pre_tol: bool = False
     cpv_code: str | None = None
     cpv_description: str | None = None
     cpv_selections: list[WizardCpvSelection] = []
@@ -222,16 +223,18 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
         contract.contract_end_date = _parse_iso_date(payload.contract_end_date)
         contract.duration_months = payload.duration_months
 
-    if payload.contract_type == "works" and payload.tol_selections:
+    if payload.contract_type == "works":
+        # Mantieni le TolAssignment sincronizzate con lo stato wizard.
         db.query(TolAssignment).filter(TolAssignment.case_id == case_id).delete()
-        for sel in payload.tol_selections:
-            db.add(
-                TolAssignment(
-                    case_id=case_id,
-                    tol_code=sel.code,
-                    weight_percent=sel.weight,
+        if not payload.works_pre_tol:
+            for sel in payload.tol_selections:
+                db.add(
+                    TolAssignment(
+                        case_id=case_id,
+                        tol_code=sel.code,
+                        weight_percent=sel.weight,
+                    )
                 )
-            )
 
     if payload.contract_type in ("services", "supplies", "mixed") and (
         payload.cpv_selections or payload.cpv_code

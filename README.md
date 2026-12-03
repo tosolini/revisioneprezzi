@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.0** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.1** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,14 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.3.1
+
+- **Fix catalogo TOL e flusso Lavori (`works`)**: aggiunto il popolamento automatico idempotente in `auto_seed.py` di `tol_master` (20 TOL Tabella A.1) e `tol_index_series` (`FABABB101`–`FABABB120`), risolto il blocco allo step 2 e step 4 del wizard per i contratti di lavori e aggiunto stato vuoto esplicito in `TolSelector`.
+- **Lavori antecedenti al D.M. MIT 743/2026 (senza TOL)**: aggiunta al passo 2 per `Lavori` l'opzione *"Procedura antecedente al D.M. MIT 743/2026 (senza TOL)"*, con ricerca e selezione diretta della serie ISTAT di riferimento, verifica copertura periodi, calcolo V2 e sezione dedicata nel report (`PRE_TOL`).
+- **Modale "Nuova pratica" in Dashboard**: la creazione di una nuova pratica ora si apre in una finestra modale con backdrop sfocato, header/footer fissi e corpo scrollabile, evitando spostamenti della lista sottostante e clic accidentali su altre pratiche.
+- **Calendario rapido Anno/Mese al Passo 3**: potenziato `CalendarPopup` su tutte e tre le date contrattuali con selezione rapida di **Mese** (griglia 3×4 `Gen`–`Dic`), **Anno** (griglia a blocchi di 12 anni), frecce `«`/`»` (±1 anno) e pulsante **Oggi**.
+- **Duplica pratica**: aggiunto il pulsante **Duplica** in Dashboard e l'endpoint `POST /api/v1/cases/{id}/duplicate` per copiare i dati di apertura e Passo 1 e ripartire direttamente dal Passo 2.
 
 ## Novità nella 1.3.0
 
