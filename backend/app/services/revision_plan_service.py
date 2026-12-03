@@ -214,11 +214,16 @@ def ensure_cycles(
 def cycle_strict_check(
     db: Session, cycle: RevisionCycle, indices_config: dict[str, Any]
 ) -> tuple[bool, str | None]:
-    # build components from plan series
-    components = {s.series_id: s.weight for s in cycle.plan.series}
-    # determine frequency per series
+    series_ids: list[str] = []
+    if indices_config.get("type") == "single" and indices_config.get("single_series_id"):
+        series_ids = [str(indices_config["single_series_id"])]
+    elif isinstance(indices_config.get("components"), dict) and indices_config["components"]:
+        series_ids = [str(sid) for sid in indices_config["components"]]
+    else:
+        series_ids = [s.series_id for s in cycle.plan.series]
+
     freq_map = {s.series_id: s.frequency for s in cycle.plan.series}
-    for sid, w in components.items():
+    for sid in series_ids:
         freq = freq_map.get(sid)
         base = get_strict_index_observation(db, sid, cycle.base_period, freq)
         comp = get_strict_index_observation(db, sid, cycle.comparison_period, freq)
