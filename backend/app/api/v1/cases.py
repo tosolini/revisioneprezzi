@@ -195,8 +195,11 @@ def duplicate_case(case_id: UUID, db: Session = Depends(get_db)):
                 contract_type = normalize_contract_type(src_state.get("contract_type"))
                 is_duration_contract = src_state.get("is_duration_contract")
                 instant_execution = src_state.get("instant_execution")
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
+            # Invalid or incompatible serialized state: keep fallback to ContractContext.
             pass
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="Failed to parse wizard state") from exc
 
     if not contract_type:
         src_ctx = db.query(ContractContext).filter(ContractContext.case_id == case_id).first()
