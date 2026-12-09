@@ -27,7 +27,11 @@ def _next_hour(now: datetime) -> datetime:
 
 
 def run_once(target: datetime | None = None) -> None:
-    now = target or datetime.now(TZ)
+    if target is None:
+        now = datetime.now(TZ)
+    else:
+        # Normalize the instant in TZ to handle DST transitions (non-existent/ambiguous local times).
+        now = datetime.fromtimestamp(target.timestamp(), TZ)
     url = f"{BACKEND_URL.rstrip('/')}/api/v1/scheduler/run-due"
     headers = {"X-Scheduler-Token": TOKEN}
     params = {
