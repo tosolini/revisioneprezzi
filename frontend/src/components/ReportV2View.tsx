@@ -570,21 +570,34 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData }) => {
                           <div style={{ fontSize: 11, fontStyle: 'italic', color: 'var(--color-text-muted)' }}>{data.series_labels[c.series_id || '']}</div>
                         )}
                       </td>
-                      <td style={tdStyle}>{formatItPercent(c.weight, { maxDecimals: 2 })}</td>
+                      <td style={tdStyle}>{c.weight != null ? formatItPercent(c.weight, { maxDecimals: 2 }) : 'N/A'}</td>
                       <td style={tdStyle}>
-                        {formatItNumber(c.base_value ?? 0, { decimals: 2 })}
-                        {c.base_exact === false && ` (usato ${c.used_base_period})`}
+                        {c.base_value != null ? (
+                          <>
+                            {formatItNumber(c.base_value, { decimals: 2 })}
+                            {c.base_exact === false && ` (usato ${c.used_base_period})`}
+                          </>
+                        ) : 'N/A'}
                       </td>
                       <td style={tdStyle}>
-                        {formatItNumber(c.comparison_value ?? 0, { decimals: 2 })}
-                        {c.comparison_exact === false && ` (usato ${c.used_comparison_period})`}
+                        {c.comparison_value != null ? (
+                          <>
+                            {formatItNumber(c.comparison_value, { decimals: 2 })}
+                            {c.comparison_exact === false && ` (usato ${c.used_comparison_period})`}
+                          </>
+                        ) : 'N/A'}
                       </td>
-                      <td style={tdStyle}>{formatItPercent(c.variation_percent ?? 0, { decimals: 4, signed: true })}</td>
                       <td style={tdStyle}>
-                        {formatItPercent(
-                          c.contribution_percent ?? ((c.weight ?? 0) / 100) * (c.variation_percent ?? 0),
-                          { decimals: 4, signed: true },
-                        )}
+                        {c.variation_percent != null
+                          ? formatItPercent(c.variation_percent, { decimals: 4, signed: true })
+                          : 'N/A'}
+                      </td>
+                      <td style={tdStyle}>
+                        {c.contribution_percent != null
+                          ? formatItPercent(c.contribution_percent, { decimals: 4, signed: true })
+                          : c.variation_percent != null && c.weight != null
+                            ? formatItPercent((c.weight / 100) * c.variation_percent, { decimals: 4, signed: true })
+                            : 'N/A'}
                       </td>
                     </tr>
                   ))}

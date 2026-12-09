@@ -224,14 +224,20 @@ function renderIndices(d: AnyRecord): AnyRecord[] {
     const rows = (d.components as AnyRecord[]).map(c => {
       const contribVal = c.contribution_percent !== undefined && c.contribution_percent !== null
         ? c.contribution_percent
-        : (((c.weight ?? 0) as number) / 100) * ((c.variation_percent ?? 0) as number);
+        : (c.variation_percent != null && c.weight != null
+          ? ((c.weight as number) / 100) * (c.variation_percent as number)
+          : null);
       return [
-        seriesCell(String(c.series_id ?? NA), d.series_labels),
-        formatItPercent(c.weight, { maxDecimals: 2 }),
-        `${formatItNumber(c.base_value ?? 0, { decimals: 2 })}${c.base_exact === false ? ` (usato ${c.used_base_period})` : ''}`,
-        `${formatItNumber(c.comparison_value ?? 0, { decimals: 2 })}${c.comparison_exact === false ? ` (usato ${c.used_comparison_period})` : ''}`,
-        formatItPercent(c.variation_percent ?? 0, { decimals: 4, signed: true }),
-        formatItPercent(contribVal, { decimals: 4, signed: true }),
+        seriesCell(String(c.series_id ?? 'N/A'), d.series_labels),
+        c.weight != null ? formatItPercent(c.weight, { maxDecimals: 2 }) : 'N/A',
+        c.base_value != null
+          ? `${formatItNumber(c.base_value, { decimals: 2 })}${c.base_exact === false ? ` (usato ${c.used_base_period})` : ''}`
+          : 'N/A',
+        c.comparison_value != null
+          ? `${formatItNumber(c.comparison_value, { decimals: 2 })}${c.comparison_exact === false ? ` (usato ${c.used_comparison_period})` : ''}`
+          : 'N/A',
+        c.variation_percent != null ? formatItPercent(c.variation_percent, { decimals: 4, signed: true }) : 'N/A',
+        contribVal != null ? formatItPercent(contribVal, { decimals: 4, signed: true }) : 'N/A',
       ];
     });
     out.push(pdfTable(['Serie ISTAT', 'Peso %', 'Indice base', 'Indice confronto', 'Variazione Vi %', 'Contributo %'], rows));

@@ -408,7 +408,25 @@ def generate_report_v2(
 
     # saved_result già estratto dal blob V2 sopra; qui solo evidenza serie
 
-    indices_data.update(_extract_series_evidence(formula_steps, saved_result, series_id))
+    fallback_components: dict | None = None
+    if (
+        selected_cycle is not None
+        and selected_cycle.plan is not None
+        and selected_cycle.plan.series
+    ):
+        fallback_components = {
+            s.series_id: s.weight for s in selected_cycle.plan.series
+        }
+    elif (
+        v2_indices_cfg
+        and isinstance(v2_indices_cfg.get("components"), dict)
+        and v2_indices_cfg["components"]
+    ):
+        fallback_components = v2_indices_cfg["components"]
+
+    indices_data.update(
+        _extract_series_evidence(formula_steps, saved_result, series_id, fallback_components)
+    )
     indices_data["series_labels"] = _report_series_labels(
         db,
         _collect_report_series_ids(indices_data),
@@ -650,7 +668,10 @@ def _multi_component_rows(saved_result: dict | None) -> list | None:
 
 
 def _extract_series_evidence(
-    formula_steps: list, saved_result: dict | None, fallback_series_id: str | None
+    formula_steps: list,
+    saved_result: dict | None,
+    fallback_series_id: str | None,
+    fallback_components: dict | None = None,
 ) -> dict:
     """Estrae le serie ISTAT usate nel confronto per il report (trasparenza legale).
 
@@ -672,6 +693,15 @@ def _extract_series_evidence(
                 entry["components"] = details["component_details"]
                 if details.get("calculation"):
                     entry["calc_math"] = details["calculation"]
+            elif (
+                isinstance(details.get("componenti"), dict)
+                and details["componenti"]
+                and "components" not in entry
+            ):
+                entry["components"] = [
+                    {"series_id": str(sid), "weight": float(w)}
+                    for sid, w in details["componenti"].items()
+                ]
 
     _from_steps(formula_steps, evidence)
 
@@ -703,12 +733,17 @@ def _extract_series_evidence(
             evidence["multi_components"] = groups
 
     if (
-        fallback_series_id
-        and "series_id" not in evidence
+        "series_id" not in evidence
         and "components" not in evidence
         and "multi_components" not in evidence
     ):
-        evidence["series_id"] = fallback_series_id
+        if isinstance(fallback_components, dict) and fallback_components:
+            evidence["components"] = [
+                {"series_id": str(sid), "weight": float(w)}
+                for sid, w in fallback_components.items()
+            ]
+        elif fallback_series_id:
+            evidence["series_id"] = fallback_series_id
     return evidence
 
 
