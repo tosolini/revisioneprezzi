@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -15,13 +15,20 @@ router = APIRouter(tags=["scheduler"])
 
 @router.post("/scheduler/run-due")
 def run_due_endpoint(
+    weekday: int | None = Query(default=None, ge=0, le=6),
+    hour: int | None = Query(default=None, ge=0, le=23),
+    trigger: str = Query(default="manual", pattern="^(cron|manual)$"),
     x_scheduler_token: str | None = Header(default=None, alias="X-Scheduler-Token"),
     db: Session = Depends(get_db),
 ):
     expected = os.getenv("SCHEDULER_TOKEN")
     if not expected or x_scheduler_token != expected:
         raise HTTPException(401, "token non valido o non configurato")
-    return run_due(db, trigger="manual")
+    if (weekday is None) != (hour is None):
+        raise HTTPException(
+            422, "weekday e hour devono essere entrambi specificati o entrambi omessi"
+        )
+    return run_due(db, trigger=trigger, weekday=weekday, hour=hour)
 
 
 @router.get("/scheduler/runs/{run_id}")

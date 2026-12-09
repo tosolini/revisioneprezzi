@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -42,7 +42,12 @@ def release_lock(db: Session) -> None:
     db.commit()
 
 
-def run_due(db: Session, trigger: str = "manual") -> dict[str, Any]:
+def run_due(
+    db: Session,
+    trigger: str = "manual",
+    weekday: int | None = None,
+    hour: int | None = None,
+) -> dict[str, Any]:
     run = SchedulerRun(trigger=trigger, status="running")
     db.add(run)
     db.commit()
@@ -61,7 +66,13 @@ def run_due(db: Session, trigger: str = "manual") -> dict[str, Any]:
             db.commit()
             return {"run_id": str(run.id), "status": "locked"}
 
-        plans = db.query(RevisionPlan).filter(RevisionPlan.status == "active").all()
+        query = db.query(RevisionPlan).filter(RevisionPlan.status == "active")
+        if weekday is not None and hour is not None:
+            query = query.filter(
+                RevisionPlan.schedule_weekday == weekday,
+                RevisionPlan.schedule_hour == hour,
+            )
+        plans = query.all()
         for plan in plans:
             plans_evaluated += 1
             ctx = db.query(ContractContext).filter(ContractContext.case_id == plan.case_id).first()
@@ -173,6 +184,7 @@ def run_due(db: Session, trigger: str = "manual") -> dict[str, Any]:
                 if c.status in ("planned", "waiting_data", "ready")
             )
             plan.next_comparison_period = future[0] if future else None
+            plan.last_checked_at = datetime.now(timezone.utc)
             db.commit()
 
         run.status = "success" if queries_failed == 0 else "partial"
@@ -190,7 +202,12 @@ def run_due(db: Session, trigger: str = "manual") -> dict[str, Any]:
         run.cycles_created = cycles_created
         run.queries_run = queries_run
         run.queries_failed = queries_failed
-        run.details_json = {"items": details}
+        slot_info = (
+            {"weekday": weekday, "hour": hour}
+            if weekday is not None and hour is not None
+            else None
+        )
+        run.details_json = {"items": details, "slot": slot_info}
         db.commit()
 
     return {
@@ -200,6 +217,7 @@ def run_due(db: Session, trigger: str = "manual") -> dict[str, Any]:
         "cycles_created": cycles_created,
         "queries_run": queries_run,
         "queries_failed": queries_failed,
+        "slot": slot_info,
     }
 
 
