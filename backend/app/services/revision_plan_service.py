@@ -7,6 +7,7 @@ import json
 from datetime import date, datetime
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.index_import_query import IndexImportQuery, IndexImportQuerySeries
@@ -167,10 +168,41 @@ def get_plan(db: Session, case_id: str) -> RevisionPlan | None:
     return db.query(RevisionPlan).filter(RevisionPlan.case_id == case_id).first()
 
 
+def assign_weekly_slot(
+    db: Session, base_hour: int = 6
+) -> tuple[int, int]:
+    """Assegna lo slot settimanale (weekday 0..6, hour 0..23) meno carico.
+
+    Distribuisce prima sui 7 giorni della settimana all'ora base (default 06:00),
+    poi scala sulle ore successive (07:00..23:00, 00:00..05:00) fino a 168 slot
+    disgiunti prima di avere due piani nello stesso slot.
+    """
+    rows = (
+        db.query(
+            RevisionPlan.schedule_weekday,
+            RevisionPlan.schedule_hour,
+            func.count(RevisionPlan.id),
+        )
+        .filter(
+            RevisionPlan.status == "active",
+            RevisionPlan.schedule_weekday.is_not(None),
+            RevisionPlan.schedule_hour.is_not(None),
+        )
+        .group_by(RevisionPlan.schedule_weekday, RevisionPlan.schedule_hour)
+        .all()
+    )
+    counts: dict[tuple[int, int], int] = {(w, h): c for w, h, c in rows}
+    hours = [(base_hour + i) % 24 for i in range(24)]
+    ordered_slots = [(d, h) for h in hours for d in range(7)]
+    return min(ordered_slots, key=lambda slot: counts.get(slot, 0))
+
+
 def activate_plan(
     db: Session, plan: RevisionPlan, contract_end: date | None = None
 ) -> tuple[bool, list[dict]]:
     ready, rd = is_plan_ready(db, plan)
+    if plan.schedule_weekday is None or plan.schedule_hour is None:
+        plan.schedule_weekday, plan.schedule_hour = assign_weekly_slot(db)
     plan.status = "active"
     plan.readiness_checked_at = datetime.utcnow()
     # ensure cycles exist even if scheduling is degraded (missing queries)

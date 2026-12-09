@@ -83,6 +83,9 @@ def _plan_to_dict(plan: RevisionPlan, db: Session) -> dict:
         "readiness_checked_at": plan.readiness_checked_at.isoformat()
         if plan.readiness_checked_at
         else None,
+        "schedule_weekday": plan.schedule_weekday,
+        "schedule_hour": plan.schedule_hour,
+        "last_checked_at": plan.last_checked_at.isoformat() if plan.last_checked_at else None,
         "series": [
             {
                 "series_id": s.series_id,

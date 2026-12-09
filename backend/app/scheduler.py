@@ -2,8 +2,9 @@
 
 Avvio: ``python -m app.scheduler``
 
-Loop giornaliero alle 06:00 Europe/Rome, con catch-up all'avvio. Il fetch
-ISTAT resta nel backend; qui si limita a chiamare l'endpoint idempotente.
+Loop orario (al minuto :00 in Europe/Rome), con catch-up mirato allo slot corrente
+all'avvio. Ogni pratica attiva ha uno slot settimanale (weekday, hour) gestito
+dal backend, così da diluire le query ISTAT nell'arco della settimana.
 """
 
 from __future__ import annotations
@@ -18,42 +19,49 @@ from zoneinfo import ZoneInfo
 TZ = ZoneInfo(os.getenv("SCHEDULER_TZ", "Europe/Rome"))
 BACKEND_URL = os.getenv("SCHEDULER_BACKEND_URL", "http://backend:8000")
 TOKEN = os.getenv("SCHEDULER_TOKEN", "")
-RUN_HOUR = int(os.getenv("SCHEDULER_HOUR", "6"))
-RUN_MINUTE = int(os.getenv("SCHEDULER_MINUTE", "0"))
 
 
-def _next_run(now: datetime) -> datetime:
-    target = now.replace(hour=RUN_HOUR, minute=RUN_MINUTE, second=0, microsecond=0)
-    if target <= now:
-        target = target + timedelta(days=1)
-    return target
+def _next_hour(now: datetime) -> datetime:
+    """Restituisce lo scatto dell'ora intera successiva nel fuso configurato."""
+    return now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
 
 
-def run_once() -> None:
+def run_once(target: datetime | None = None) -> None:
+    if target is None:
+        now = datetime.now(TZ)
+    else:
+        # Normalize the instant in TZ to handle DST transitions
+        # (non-existent/ambiguous local times).
+        now = datetime.fromtimestamp(target.timestamp(), TZ)
     url = f"{BACKEND_URL.rstrip('/')}/api/v1/scheduler/run-due"
     headers = {"X-Scheduler-Token": TOKEN}
+    params = {
+        "weekday": now.weekday(),
+        "hour": now.hour,
+        "trigger": "cron",
+    }
     try:
         with httpx.Client(timeout=600) as client:
-            r = client.post(url, headers=headers)
-            print(f"[scheduler] run-due -> {r.status_code} {r.text[:500]}")
+            r = client.post(url, headers=headers, params=params)
+            print(
+                f"[scheduler] run-due (weekday={now.weekday()}, hour={now.hour}) "
+                f"-> {r.status_code} {r.text[:500]}"
+            )
     except Exception as e:  # noqa: BLE001
         print(f"[scheduler] error: {e}")
 
 
 def main() -> None:
-    print(
-        f"[scheduler] started, tz={TZ}, backend={BACKEND_URL}, "
-        f"run at {RUN_HOUR:02d}:{RUN_MINUTE:02d}"
-    )
-    # catch-up all'avvio
-    run_once()
+    print(f"[scheduler] started (weekly-slot hourly mode), tz={TZ}, backend={BACKEND_URL}")
+    # catch-up mirato al solo slot corrente all'avvio
+    run_once(datetime.now(TZ))
     while True:
         now = datetime.now(TZ)
-        nxt = _next_run(now)
+        nxt = _next_hour(now)
         sleep_seconds = (nxt - now).total_seconds()
-        print(f"[scheduler] next run at {nxt.isoformat()} (in {int(sleep_seconds)}s)")
+        print(f"[scheduler] next tick at {nxt.isoformat()} (in {int(sleep_seconds)}s)")
         time.sleep(max(1, sleep_seconds))
-        run_once()
+        run_once(nxt)
 
 
 if __name__ == "__main__":
