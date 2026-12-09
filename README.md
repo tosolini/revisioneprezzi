@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.3** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.4** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,10 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.3.4
+
+- **Tabella indici ISTAT e pesi sempre visibile alla selezione del periodo ricorrente**: corretto il bug in `report_v2.py` per cui selezionando un periodo di un piano ricorrente (`?cycle=...`) scompariva la tabella delle componenti ISTAT e dei relativi pesi (sia per cicli non ancora calcolati sia per cicli calcolati con metodo `weighted_values`/`weighted_average`). Aggiornati `ReportV2View.tsx` e `reportPdf.ts` per mostrare `N/A` quando i valori di periodo non sono ancora disponibili.
 
 ## Novità nella 1.3.3
 

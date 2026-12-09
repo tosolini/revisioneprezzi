@@ -315,3 +315,170 @@ def test_composite_cycle_uses_weighted_variations_and_preserves_weights_in_repor
             synchronize_session=False
         )
         db.commit()
+
+
+def test_report_v2_uncalculated_cycle_preserves_plan_series_components(db):
+    import uuid
+    from app.api.v1.report_v2 import generate_report_v2
+    from app.models.case_file import CaseFile
+    from app.models.contract_context import ContractContext
+    from app.models.index_series import IndexSeries
+    from app.models.revision_cycle import RevisionCycle
+    from app.models.revision_plan import RevisionPlan, RevisionPlanSeries
+
+    uid = uuid.uuid4().hex[:6]
+    s1 = f"TEST_P1_{uid}"
+    s2 = f"TEST_P2_{uid}"
+    db.add_all([
+        IndexSeries(id=s1, name="Serie P1", source="ISTAT", frequency="M"),
+        IndexSeries(id=s2, name="Serie P2", source="ISTAT", frequency="M"),
+    ])
+    case = CaseFile(title="Test uncalculated cycle components")
+    db.add(case)
+    db.flush()
+    db.add(ContractContext(case_id=case.id, contract_type="services"))
+    plan = RevisionPlan(
+        case_id=case.id,
+        frequency="monthly",
+        anchor_period=date(2025, 1, 1),
+        first_comparison_period=date(2025, 2, 1),
+        next_comparison_period=date(2025, 2, 1),
+        status="active",
+    )
+    db.add(plan)
+    db.flush()
+    db.add_all([
+        RevisionPlanSeries(plan_id=plan.id, series_id=s1, weight=60.0),
+        RevisionPlanSeries(plan_id=plan.id, series_id=s2, weight=40.0),
+    ])
+    cyc = RevisionCycle(
+        plan_id=plan.id,
+        case_id=case.id,
+        sequence_no=1,
+        base_period=date(2025, 1, 1),
+        comparison_period=date(2025, 2, 1),
+        amount=50000.0,
+        status="waiting_data",
+    )
+    db.add(cyc)
+    db.commit()
+
+    try:
+        rep = generate_report_v2(case.id, cycle=str(cyc.id), db=db)
+        indices_sec = next(s.data for s in rep.sections if s.title == "Indici ISTAT")
+        comps = {c["series_id"]: c for c in indices_sec["components"]}
+        assert comps[s1]["weight"] == 60.0
+        assert comps[s2]["weight"] == 40.0
+        assert indices_sec["synthetic_index_base"] is None
+        assert indices_sec["synthetic_index_comparison"] is None
+    finally:
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlanSeries).filter(RevisionPlanSeries.plan_id == plan.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(ContractContext).filter(ContractContext.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
+        db.query(IndexSeries).filter(IndexSeries.id.in_([s1, s2])).delete(
+            synchronize_session=False
+        )
+        db.commit()
+
+
+def test_report_v2_weighted_values_cycle_preserves_components_from_steps(db):
+    import uuid
+    from app.api.v1.report_v2 import generate_report_v2
+    from app.models.case_file import CaseFile
+    from app.models.contract_context import ContractContext
+    from app.models.index_series import IndexSeries
+    from app.models.revision_cycle import RevisionCycle
+    from app.models.revision_plan import RevisionPlan, RevisionPlanSeries
+
+    uid = uuid.uuid4().hex[:6]
+    s1 = f"TEST_L1_{uid}"
+    s2 = f"TEST_L2_{uid}"
+    db.add_all([
+        IndexSeries(id=s1, name="Serie L1", source="ISTAT", frequency="M"),
+        IndexSeries(id=s2, name="Serie L2", source="ISTAT", frequency="M"),
+    ])
+    case = CaseFile(title="Test weighted_values cycle components")
+    db.add(case)
+    db.flush()
+    db.add(ContractContext(case_id=case.id, contract_type="works"))
+    plan = RevisionPlan(
+        case_id=case.id,
+        frequency="monthly",
+        anchor_period=date(2025, 1, 1),
+        first_comparison_period=date(2025, 2, 1),
+        next_comparison_period=date(2025, 2, 1),
+        status="active",
+    )
+    db.add(plan)
+    db.flush()
+    db.add_all([
+        RevisionPlanSeries(plan_id=plan.id, series_id=s1, weight=25.0),
+        RevisionPlanSeries(plan_id=plan.id, series_id=s2, weight=75.0),
+    ])
+    cyc = RevisionCycle(
+        plan_id=plan.id,
+        case_id=case.id,
+        sequence_no=1,
+        base_period=date(2025, 1, 1),
+        comparison_period=date(2025, 2, 1),
+        amount=50000.0,
+        status="calculated",
+        snapshot_json={
+            "result": {
+                "base_value": 110.0,
+                "comparison_value": 112.0,
+                "variation_percent": 1.8182,
+                "steps": [
+                    {"step": 0, "description": "Parametri"},
+                    {
+                        "step": 1,
+                        "description": "Calcolo indice sintetico ponderato",
+                        "details": {
+                            "componenti": {s1: 25.0, s2: 75.0},
+                            "indice_sintetico_base": 110.0,
+                            "indice_sintetico_confronto": 112.0,
+                        },
+                    },
+                ],
+            }
+        },
+    )
+    db.add(cyc)
+    db.commit()
+
+    try:
+        rep = generate_report_v2(case.id, cycle=str(cyc.id), db=db)
+        indices_sec = next(s.data for s in rep.sections if s.title == "Indici ISTAT")
+        assert indices_sec["synthetic_index_base"] == 110.0
+        assert indices_sec["synthetic_index_comparison"] == 112.0
+        comps = {c["series_id"]: c for c in indices_sec["components"]}
+        assert comps[s1]["weight"] == 25.0
+        assert comps[s2]["weight"] == 75.0
+    finally:
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlanSeries).filter(RevisionPlanSeries.plan_id == plan.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(ContractContext).filter(ContractContext.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
+        db.query(IndexSeries).filter(IndexSeries.id.in_([s1, s2])).delete(
+            synchronize_session=False
+        )
+        db.commit()
