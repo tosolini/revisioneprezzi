@@ -17,6 +17,9 @@ updates:
         patterns:
           - "vite"
           - "@vitejs/*"
+      tiptap:
+        patterns:
+          - "@tiptap/*"
 
   - package-ecosystem: "pip"
     directory: "/backend"
