@@ -25,6 +25,12 @@ def upgrade() -> None:
         "revision_plan",
         sa.Column("last_checked_at", sa.DateTime(timezone=True), nullable=True),
     )
+    op.create_index(
+        op.f("ix_revision_plan_status_weekday_hour"),
+        "revision_plan",
+        ["status", "schedule_weekday", "schedule_hour"],
+        unique=False,
+    )
 
     # Backfill deterministico per eventuali piani già attivi:
     # prima i 7 giorni della settimana alle 06:00, poi 07:00, 08:00... fino alle 05:00.
