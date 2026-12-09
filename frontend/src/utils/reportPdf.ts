@@ -228,16 +228,16 @@ function renderIndices(d: AnyRecord): AnyRecord[] {
           ? ((c.weight as number) / 100) * (c.variation_percent as number)
           : null);
       return [
-        seriesCell(String(c.series_id ?? NA), d.series_labels),
-        c.weight != null ? formatItPercent(c.weight, { maxDecimals: 2 }) : NA,
+        seriesCell(String(c.series_id ?? 'N/A'), d.series_labels),
+        c.weight != null ? formatItPercent(c.weight, { maxDecimals: 2 }) : 'N/A',
         c.base_value != null
           ? `${formatItNumber(c.base_value, { decimals: 2 })}${c.base_exact === false ? ` (usato ${c.used_base_period})` : ''}`
-          : NA,
+          : 'N/A',
         c.comparison_value != null
           ? `${formatItNumber(c.comparison_value, { decimals: 2 })}${c.comparison_exact === false ? ` (usato ${c.used_comparison_period})` : ''}`
-          : NA,
-        c.variation_percent != null ? formatItPercent(c.variation_percent, { decimals: 4, signed: true }) : NA,
-        contribVal != null ? formatItPercent(contribVal, { decimals: 4, signed: true }) : NA,
+          : 'N/A',
+        c.variation_percent != null ? formatItPercent(c.variation_percent, { decimals: 4, signed: true }) : 'N/A',
+        contribVal != null ? formatItPercent(contribVal, { decimals: 4, signed: true }) : 'N/A',
       ];
     });
     out.push(pdfTable(['Serie ISTAT', 'Peso %', 'Indice base', 'Indice confronto', 'Variazione Vi %', 'Contributo %'], rows));
