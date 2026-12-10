@@ -16,14 +16,14 @@ import logging
 from datetime import date, datetime
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
-
 import yaml
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.index_observation import IndexObservation
 from app.models.index_series import IndexSeries
+
+logger = logging.getLogger(__name__)
 
 CONFIG_PATH = Path(__file__).resolve().parents[2] / "seeds" / "istat_data_config.yaml"
 

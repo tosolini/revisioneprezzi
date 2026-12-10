@@ -354,7 +354,9 @@ def test_calculate_works_pre_tol_regimes(client):
     assert wiz_put.status_code == 200
     rep = client.get(f"/api/v1/report/v2/cases/{cid}")
     assert rep.status_code == 200
-    norm_sec = next(s for s in rep.json()["sections"] if s["title"] == "Parametri Normativi")["data"]
+    norm_sec = next(
+        s for s in rep.json()["sections"] if s["title"] == "Parametri Normativi"
+    )["data"]
     assert norm_sec["threshold_percent"] == 5.0
     assert norm_sec["recognition_rate_percent"] == 80.0
     assert norm_sec["regime"] == "works_pre_tol_originario"

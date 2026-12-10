@@ -20,7 +20,8 @@ getcontext().prec = 28
 ContractType = Literal["works", "services", "supplies", "mixed"]
 
 
-# Soglie temporali per i regimi Lavori (D.Lgs. 50/2016, D.Lgs. 36/2023 originario, D.Lgs. 209/2024, D.M. MIT 743/2026)
+# Soglie temporali per i regimi Lavori
+# (D.Lgs. 50/2016, D.Lgs. 36/2023 originario, D.Lgs. 209/2024, D.M. MIT 743/2026)
 DATE_DLGS_36_ORIGINARIO_START = date(2023, 7, 1)
 DATE_CORRETTIVO_209_START = date(2024, 12, 31)
 DATE_TOL_MIT_743_START = date(2026, 4, 27)
@@ -73,7 +74,10 @@ def resolve_works_normative_params(
             "recognition_rate_percent": 90.0,
             "regime": "works_tol",
             "art60_applicable": True,
-            "reference": "Art. 3 comma 2-3, Allegato II.2-bis - Lavori (regime TOL D.M. MIT 743/2026)",
+            "reference": (
+                "Art. 3 comma 2-3, Allegato II.2-bis - Lavori "
+                "(regime TOL D.M. MIT 743/2026)"
+            ),
         }
 
     if reference_date is not None and reference_date < DATE_DLGS_36_ORIGINARIO_START:
@@ -1052,7 +1056,6 @@ def calculate_price_revision(
             f"(variazione {_fmt_num(variation)}%, eccedenza {_fmt_num(excess)}%, "
             f"coefficiente {_fmt_num(coefficient)}%)"
         ),
-        "normative_reference": params["reference"],
     }
 
 
