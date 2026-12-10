@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { SavedQueryModal } from "../components/SavedQueryModal"
 import { DATAFLOW_BY_TYPE, EXPLORER_LABELS, EXPLORER_LEAF_URLS, sdmxTemplateFor, extractCodeForTemplate } from "../constants/istatExplorer"
 import type { ExplorerIndexType } from "../constants/istatExplorer"
@@ -918,7 +918,7 @@ export default function IstatCatalog() {
             <h2 style={{ margin: '0 0 4px', fontSize: 20 }}>Indici ISTAT</h2>
             <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 14 }}>Serie storiche indici ISTAT per la revisione prezzi</p>
             <p style={{ margin: '8px 0 0', fontSize: 13 }}>
-              <a href="/catalogs/sdmx-queries" style={{ color: 'var(--color-text-info)', textDecoration: 'underline' }}>Cerchi tutte le query salvate? Vai al Registro SDMX →</a>
+              <Link to="/catalogs/sdmx-queries" style={{ color: 'var(--color-text-info)', textDecoration: 'underline' }}>Cerchi tutte le query salvate? Vai al Registro SDMX →</Link>
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
