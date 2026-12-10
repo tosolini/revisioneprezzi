@@ -1,4 +1,7 @@
 id,name,source,normative_category,classification_ref,frequency
+ISTAT_CC_CAPANNONE_2021,Costo di costruzione di un capannone industriale (base 2021),ISTAT,works,construction_cost_industrial,monthly
+ISTAT_CC_FABBRESID_2021,Costo di costruzione di un fabbricato residenziale (base 2021),ISTAT,works,construction_cost_residential,monthly
+ISTAT_CC_TRONCOSTRAD_2021,Costo di costruzione di un tronco stradale con tratto in galleria (base 2021),ISTAT,works,construction_cost_tunnel,monthly
 ISTAT_NIC_GEN,NIC indice generale (media annua),ISTAT,consumer,ECOICOP_NIC,yearly
 ISTAT_NIC_ALIM,NIC alimentari e bevande analcoliche,ISTAT,consumer,ECOICOP_01,yearly
 ISTAT_NIC_BEV,NIC bevande alcoliche e tabacchi,ISTAT,consumer,ECOICOP_02,yearly

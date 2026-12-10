@@ -21,6 +21,18 @@ DATAFLOW_BY_TYPE: dict[str, str] = {
     "TOL": "145_362_DCSC_INDICITOL_1",
 }
 
+# Serie di costo costruzione lavori pre-TOL (base 2021):
+# (dataflow_id, DATA_TYPE) con FREQ=M, REF_AREA=IT, ADJUSTMENT=N, GROUP_CATEGORY_COST=I
+PRE_TOL_CC_SERIES: dict[str, tuple[str, str]] = {
+    "ISTAT_CC_CAPANNONE_2021": ("145_361_DF_DCSC_FABBRESID_1_7", "CONS_CST_CAP_2021"),
+    "ISTAT_CC_FABBRESID_2021": ("145_361_DF_DCSC_FABBRESID_1_7", "CONS_CST2_2021"),
+    "ISTAT_CC_TRONCOSTRAD_2021": ("145_361_DF_DCSC_FABBRESID_1_8", "CONS_CSTROAD9_2021"),
+}
+
+PRE_TOL_CC_ISTAT_TO_SERIES: dict[str, str] = {
+    data_type: sid for sid, (_, data_type) in PRE_TOL_CC_SERIES.items()
+}
+
 # classification_ref → ExplorerIndexType (come da spec, con fallback id-prefix)
 CLASSIFICATION_TO_EXPLORER: dict[str, str] = {
     "ppi": "PPI",
@@ -161,6 +173,14 @@ def _code_from_series(s: IndexSeries) -> str | None:
 
 def build_sdmx_url(s: IndexSeries) -> str | None:
     """Costruisce l'URL SDMX per la serie o None se non mappabile."""
+    if s.id in PRE_TOL_CC_SERIES:
+        df_id, data_type = PRE_TOL_CC_SERIES[s.id]
+        key = f"M.IT.{data_type}.N.I"
+        return (
+            f"https://esploradati.istat.it/SDMXWS/rest/data/IT1,{df_id},1.0/"
+            f"{key}/ALL/?detail=full&startPeriod=2021-01-01"
+            f"&dimensionAtObservation=TIME_PERIOD"
+        )
     explorer = _explorer_for_series(s)
     if not explorer:
         return None

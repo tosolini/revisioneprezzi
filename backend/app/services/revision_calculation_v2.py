@@ -20,6 +20,12 @@ getcontext().prec = 28
 ContractType = Literal["works", "services", "supplies", "mixed"]
 
 
+# Soglie temporali per i regimi Lavori (D.Lgs. 50/2016, D.Lgs. 36/2023 originario, D.Lgs. 209/2024, D.M. MIT 743/2026)
+DATE_DLGS_36_ORIGINARIO_START = date(2023, 7, 1)
+DATE_CORRETTIVO_209_START = date(2024, 12, 31)
+DATE_TOL_MIT_743_START = date(2026, 4, 27)
+
+
 # Parametri normativi secondo Art. 3, comma 2-3
 NORMATIVE_PARAMS = {
     "works": {
@@ -45,6 +51,96 @@ NORMATIVE_PARAMS = {
         "reference": "Art. 3 comma 2-3, Allegato II.2-bis - Misto servizi-forniture",
     },
 }
+
+
+def resolve_works_normative_params(
+    works_pre_tol: bool = False,
+    reference_date: date | None = None,
+    threshold_override: float | None = None,
+    recognition_override: float | None = None,
+) -> dict[str, Any]:
+    """Risolve soglia e coefficiente di riconoscimento per contratti di lavori.
+
+    Per lavori pre-TOL (antecedenti al D.M. MIT 743/2026), la disciplina dipende
+    dalla data di riferimento (aggiudicazione / avvio procedura):
+    - fino al 30/06/2023: D.Lgs. 50/2016 (art. 60 D.Lgs. 36/2023 non applicabile)
+    - dal 01/07/2023 al 30/12/2024: D.Lgs. 36/2023 testo originario (5% / 80%)
+    - dal 31/12/2024 al 26/04/2026: Correttivo D.Lgs. 209/2024 (3% / 90%)
+    """
+    if not works_pre_tol:
+        return {
+            "threshold_percent": 3.0,
+            "recognition_rate_percent": 90.0,
+            "regime": "works_tol",
+            "art60_applicable": True,
+            "reference": "Art. 3 comma 2-3, Allegato II.2-bis - Lavori (regime TOL D.M. MIT 743/2026)",
+        }
+
+    if reference_date is not None and reference_date < DATE_DLGS_36_ORIGINARIO_START:
+        return {
+            "threshold_percent": float(threshold_override)
+            if threshold_override is not None
+            else 0.0,
+            "recognition_rate_percent": float(recognition_override)
+            if recognition_override is not None
+            else 80.0,
+            "regime": "works_dlgs_50_2016",
+            "art60_applicable": False,
+            "reference": (
+                "D.Lgs. 50/2016 (fino al 30/06/2023) — Prezzari regionali aggiornati / "
+                "disciplina speciale L. 199/2025 art. 1, c. 490 o clausola art. 106 "
+                "(art. 60 D.Lgs. 36/2023 non applicabile)"
+            ),
+        }
+
+    if reference_date is not None and reference_date < DATE_CORRETTIVO_209_START:
+        return {
+            "threshold_percent": 5.0,
+            "recognition_rate_percent": 80.0,
+            "regime": "works_pre_tol_originario",
+            "art60_applicable": True,
+            "reference": (
+                "Art. 60 D.Lgs. 36/2023 testo originario "
+                "(dal 01/07/2023 al 30/12/2024): soglia 5%, riconoscimento 80%"
+            ),
+        }
+
+    return {
+        "threshold_percent": 3.0,
+        "recognition_rate_percent": 90.0,
+        "regime": "works_pre_tol_post_correttivo",
+        "art60_applicable": True,
+        "reference": (
+            "Art. 60 D.Lgs. 36/2023 come modificato dal D.Lgs. 209/2024 "
+            "(dal 31/12/2024 al 26/04/2026, regime transitorio pre-TOL): "
+            "soglia 3%, riconoscimento 90%"
+        ),
+    }
+
+
+def resolve_normative_params(
+    contract_type: ContractType,
+    works_pre_tol: bool = False,
+    reference_date: date | None = None,
+    threshold_override: float | None = None,
+    recognition_override: float | None = None,
+) -> dict[str, Any]:
+    """Risolve i parametri normativi per qualsiasi tipo di contratto."""
+    if contract_type == "works":
+        return resolve_works_normative_params(
+            works_pre_tol=works_pre_tol,
+            reference_date=reference_date,
+            threshold_override=threshold_override,
+            recognition_override=recognition_override,
+        )
+    base = NORMATIVE_PARAMS[contract_type]
+    return {
+        "threshold_percent": base["threshold_percent"],
+        "recognition_rate_percent": base["recognition_rate_percent"],
+        "regime": contract_type,
+        "art60_applicable": True,
+        "reference": base["reference"],
+    }
 
 
 def _fmt_num(val: float | int | None, decimals: int | None = None) -> str:
@@ -537,6 +633,10 @@ def calculate_price_revision(
     base_period: date,
     comparison_period: date,
     indices_config: dict[str, Any],  # Configurazione indici (singolo o multiplo)
+    works_pre_tol: bool = False,
+    reference_date: date | None = None,
+    threshold_override: float | None = None,
+    recognition_override: float | None = None,
 ) -> dict[str, Any]:
     """
     Calcola revisione prezzi secondo il nuovo schema semplificato
@@ -551,12 +651,23 @@ def calculate_price_revision(
             'single_series_id': str (se type='single'),
             'components': {series_id: weight_percent} (se type='composite')
         }
+        works_pre_tol: True per procedure lavori antecedenti al D.M. MIT 743/2026
+        reference_date: data di riferimento per il regime lavori pre-TOL (default: base_period)
+        threshold_override: eventuale soglia personalizzata (per D.Lgs. 50/2016)
+        recognition_override: eventuale coefficiente personalizzato (per D.Lgs. 50/2016)
 
     Returns:
         Dizionario con risultato calcolo completo
     """
     # 1. Determina parametri normativi
-    params = NORMATIVE_PARAMS[contract_type]
+    effective_ref_date = reference_date if reference_date is not None else base_period
+    params = resolve_normative_params(
+        contract_type=contract_type,
+        works_pre_tol=works_pre_tol,
+        reference_date=effective_ref_date,
+        threshold_override=threshold_override,
+        recognition_override=recognition_override,
+    )
     threshold = params["threshold_percent"]
     coefficient = params["recognition_rate_percent"]
 
@@ -567,6 +678,8 @@ def calculate_price_revision(
             "description": "Parametri normativi applicabili",
             "details": {
                 "tipo_contratto": contract_type,
+                "regime": params["regime"],
+                "art60_applicabile": params["art60_applicable"],
                 "soglia_attivazione": f"{_fmt_num(threshold)}%",
                 "coefficiente_riconoscimento": f"{_fmt_num(coefficient)}%",
                 "riferimento": params["reference"],
@@ -846,6 +959,9 @@ def calculate_price_revision(
             "threshold_exceeded": False,
             "excess_percent": 0.0,
             "recognition_percent": coefficient,
+            "normative_regime": params["regime"],
+            "normative_reference": params["reference"],
+            "art60_applicable": params["art60_applicable"],
             "revision_amount": 0.0,
             "formula_detail": "\n".join(
                 f"Passo {s['step']}: {s['description']} — {s['result']}" for s in steps
@@ -914,6 +1030,9 @@ def calculate_price_revision(
         "threshold_exceeded": True,
         "excess_percent": excess,
         "recognition_percent": coefficient,
+        "normative_regime": params["regime"],
+        "normative_reference": params["reference"],
+        "art60_applicable": params["art60_applicable"],
         "revision_amount": revision_amount,
         "revision_amount_abs": abs(revision_amount),
         "revision_type": revision_type,
@@ -943,6 +1062,10 @@ def calculate_multi_component_revision(
     components: list[dict[str, Any]],  # Ogni componente ha: {amount, indices_config, description}
     base_period: date,
     comparison_period: date,
+    works_pre_tol: bool = False,
+    reference_date: date | None = None,
+    threshold_override: float | None = None,
+    recognition_override: float | None = None,
 ) -> dict[str, Any]:
     """
     Calcolo revisione per contratti multi-componente (Art. 13 - Appalti multi-oggetto)
@@ -951,9 +1074,16 @@ def calculate_multi_component_revision(
     - Contratti con prestazioni di natura diversa (CPV diversi)
     - Ogni componente può avere indici diversi
 
-    La clausola si attiva solo se la variazione complessiva supera il 5%
+    La clausola si attiva solo se la variazione complessiva supera la soglia applicabile
     """
-    params = NORMATIVE_PARAMS[contract_type]
+    effective_ref_date = reference_date if reference_date is not None else base_period
+    params = resolve_normative_params(
+        contract_type=contract_type,
+        works_pre_tol=works_pre_tol,
+        reference_date=effective_ref_date,
+        threshold_override=threshold_override,
+        recognition_override=recognition_override,
+    )
     threshold = params["threshold_percent"]
 
     component_results = []
@@ -968,6 +1098,10 @@ def calculate_multi_component_revision(
             base_period=base_period,
             comparison_period=comparison_period,
             indices_config=comp["indices_config"],
+            works_pre_tol=works_pre_tol,
+            reference_date=effective_ref_date,
+            threshold_override=threshold_override,
+            recognition_override=recognition_override,
         )
 
         if "error" in result:

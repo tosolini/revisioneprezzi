@@ -94,3 +94,35 @@ trivy-scan-all: ## Scansiona le immagini Docker per tutte le severità e salva i
 		echo "✅ $(TRIVY_OUTPUT)/$$service.txt salvato"; \
 	done; \
 	echo "=== Report completi in $(TRIVY_OUTPUT)/ ==="
+
+OMLX_API_KEY ?= 1234
+OMLX_MODEL   ?= gemma-4-E4B-it-oQ4e-mtp
+
+.PHONY: review review-dry review-pr
+
+review: ## Code review AI in locale (senza toccare GitHub)
+	docker run --rm \
+		-v "$(CURDIR):/repo:ro" \
+		-e OMLX_API_KEY="$(OMLX_API_KEY)" \
+		-e OMLX_MODEL="$(OMLX_MODEL)" \
+		local-pr-review --local
+
+review-dry: ## Anteprima della review sulla PR aperta su GitHub
+	@TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}"; \
+	if [ -z "$$TOKEN" ]; then echo "Errore: imposta GITHUB_TOKEN o esegui 'gh auth login'"; exit 1; fi; \
+	docker run --rm \
+		-v "$(CURDIR):/repo:ro" \
+		-e GITHUB_TOKEN="$$TOKEN" \
+		-e OMLX_API_KEY="$(OMLX_API_KEY)" \
+		-e OMLX_MODEL="$(OMLX_MODEL)" \
+		local-pr-review --dry-run
+
+review-pr: ## Pubblica la review come commento sulla PR aperta su GitHub
+	@TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}"; \
+	if [ -z "$$TOKEN" ]; then echo "Errore: imposta GITHUB_TOKEN o esegui 'gh auth login'"; exit 1; fi; \
+	docker run --rm \
+		-v "$(CURDIR):/repo:ro" \
+		-e GITHUB_TOKEN="$$TOKEN" \
+		-e OMLX_API_KEY="$(OMLX_API_KEY)" \
+		-e OMLX_MODEL="$(OMLX_MODEL)" \
+		local-pr-review

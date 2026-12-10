@@ -61,6 +61,7 @@ interface SearchHit {
 const GROUP_LABELS: Record<string, string> = {
   ps_business: 'Prezzi produzione servizi (BtoB)',
   tol: 'Tipologie Omogenee Lavorazioni (TOL)',
+  construction_cost_industrial: 'Costo costruzione - Capannone industriale',
   construction_cost_residential: 'Costo costruzione - Fabbricato residenziale',
   construction_cost_tunnel: 'Costo costruzione - Tronco stradale con galleria',
   nic: 'Prezzi al consumo (NIC)',
@@ -155,6 +156,7 @@ const GROUP_OPTIONS = [
   { value: 'ppi', label: 'Prezzi alla produzione industria (PPI)' },
   { value: 'ps_business', label: 'Prezzi produzione servizi (BtoB)' },
   { value: 'tol', label: 'Tipologie Omogenee Lavorazioni (TOL)' },
+  { value: 'construction_cost_industrial', label: 'Costo costruzione - Capannone industriale' },
   { value: 'construction_cost_residential', label: 'Costo costruzione - Fabbricato residenziale' },
   { value: 'construction_cost_tunnel', label: 'Costo costruzione - Tronco stradale con galleria' },
   { value: 'nic', label: 'Prezzi al consumo (NIC)' },

@@ -73,29 +73,31 @@ dataflows:
   # Indice del costo di costruzione - Fabbricato residenziale
   # ──────────────────────────────────────────────
   - dataflow_id: "145_361_DF_DCSC_FABBRESID_1_7"
-    description: "Indice costo costruzione - Fabbricato residenziale (base 2021)"
+    description: "Indici costo costruzione - Fabbricato residenziale e capannone industriale (base 2021)"
     contract_type: "works"
     frequency: "monthly"
-    group_key: "construction_cost_residential"
+    group_key: "construction_cost_buildings"
     dimension_map:
-      series_code: "GROUP_CATEGORY_COST"
+      series_code: "DATA_TYPE"
       value: "OBS_VALUE"
       period: "TIME_PERIOD"
     series:
-      - code: "I"
+      - code: "CONS_CST_CAP_2021"
+        name: "Capannone industriale"
+      - code: "CONS_CST2_2021"
         name: "Fabbricato residenziale"
 
   - dataflow_id: "145_361_DF_DCSC_FABBRESID_1_8"
-    description: "Indice costo costruzione - Tronco stradale con galleria (base 2021)"
+    description: "Indice costo costruzione - Tronco stradale con tratto in galleria (base 2021)"
     contract_type: "works"
     frequency: "monthly"
     group_key: "construction_cost_tunnel"
     dimension_map:
-      series_code: "GROUP_CATEGORY_COST"
+      series_code: "DATA_TYPE"
       value: "OBS_VALUE"
       period: "TIME_PERIOD"
     series:
-      - code: "I"
+      - code: "CONS_CSTROAD9_2021"
         name: "Tronco stradale con tratto in galleria"
 
   # ──────────────────────────────────────────────

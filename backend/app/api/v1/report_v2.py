@@ -23,7 +23,7 @@ from app.models.cpv_catalog import CpvCatalog
 from app.models.index_series import IndexSeries
 from app.models.revision_result import RevisionResult
 from app.models.wizard_answer import WizardAnswer
-from app.services.revision_calculation_v2 import NORMATIVE_PARAMS
+from app.services.revision_calculation_v2 import resolve_normative_params
 
 router = APIRouter(prefix="/report/v2", tags=["report-v2"])
 
@@ -483,11 +483,26 @@ def generate_report_v2(
     contract_type = CT_NORMALIZE.get(raw_ct) if raw_ct else None
     normative_params = {}
     if contract_type:
-        params = NORMATIVE_PARAMS.get(contract_type, {})
+        ref_date: date | None = None
+        if base_period_val:
+            try:
+                raw_bp = str(base_period_val).strip()
+                ref_date = date.fromisoformat(raw_bp if len(raw_bp) == 10 else f"{raw_bp[:7]}-01")
+            except ValueError:
+                ref_date = None
+        params = resolve_normative_params(
+            contract_type=contract_type,  # type: ignore[arg-type]
+            works_pre_tol=bool(v2_state.get("works_pre_tol")),
+            reference_date=ref_date,
+            threshold_override=v2_state.get("pre_tol_threshold_override"),
+            recognition_override=v2_state.get("pre_tol_recognition_override"),
+        )
         normative_params = {
             "threshold_percent": params.get("threshold_percent"),
             "recognition_rate_percent": params.get("recognition_rate_percent"),
             "reference": params.get("reference"),
+            "regime": params.get("regime"),
+            "art60_applicable": params.get("art60_applicable"),
         }
 
     sections.append(ReportSection(title="Parametri Normativi", data=normative_params, order=5))

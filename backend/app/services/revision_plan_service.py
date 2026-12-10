@@ -15,6 +15,7 @@ from app.models.index_series import IndexSeries
 from app.models.revision_cycle import RevisionCycle
 from app.models.revision_plan import RevisionPlan, RevisionPlanSeries
 from app.models.revision_result import RevisionResult
+from app.models.wizard_answer import WizardAnswer
 from app.services.revision_calculation_v2 import (
     calculate_price_revision,
     get_strict_index_observation,
@@ -312,6 +313,44 @@ def _cycle_indices_config(plan: RevisionPlan, contract_type: str) -> dict[str, A
     }
 
 
+def _works_pre_tol_context(
+    db: Session, case_id: Any
+) -> tuple[bool, date | None, float | None, float | None]:
+    """Estrae flag e parametri works_pre_tol dallo stato wizard_v2."""
+    wa = (
+        db.query(WizardAnswer)
+        .filter(
+            WizardAnswer.case_id == case_id,
+            WizardAnswer.step == 0,
+            WizardAnswer.field_key == "wizard_v2_state",
+        )
+        .first()
+    )
+    if not wa or not wa.field_value:
+        return False, None, None, None
+    try:
+        state = json.loads(wa.field_value)
+    except (json.JSONDecodeError, TypeError):
+        return False, None, None, None
+    if not isinstance(state, dict):
+        return False, None, None, None
+    works_pre_tol = bool(state.get("works_pre_tol"))
+    ref_date: date | None = None
+    raw_bp = state.get("base_period")
+    if raw_bp:
+        try:
+            s = str(raw_bp).strip()
+            ref_date = date.fromisoformat(s if len(s) == 10 else f"{s[:7]}-01")
+        except ValueError:
+            ref_date = None
+    return (
+        works_pre_tol,
+        ref_date,
+        state.get("pre_tol_threshold_override"),
+        state.get("pre_tol_recognition_override"),
+    )
+
+
 def calculate_cycle(
     db: Session,
     cycle: RevisionCycle,
@@ -334,6 +373,7 @@ def calculate_cycle(
         cycle.status = "waiting_data"
         db.commit()
         return {"status": "waiting_data", "reason": reason}
+    works_pre_tol, pre_tol_ref_date, thr_ovr, rec_ovr = _works_pre_tol_context(db, cycle.case_id)
     result = calculate_price_revision(
         db=db,
         contract_type=contract_type,
@@ -341,6 +381,10 @@ def calculate_cycle(
         base_period=cycle.base_period,
         comparison_period=cycle.comparison_period,
         indices_config=cfg,
+        works_pre_tol=works_pre_tol,
+        reference_date=pre_tol_ref_date,
+        threshold_override=thr_ovr,
+        recognition_override=rec_ovr,
     )
     if "error" in result:
         cycle.status = "waiting_data"
@@ -450,6 +494,9 @@ def recalculate_all_cycles(db: Session, case_id, default_amount: float | None = 
             continue
         try:
             # calculate without re-saving amount issues
+            works_pre_tol, pre_tol_ref_date, thr_ovr, rec_ovr = _works_pre_tol_context(
+                db, cyc.case_id
+            )
             result = calculate_price_revision(
                 db=db,
                 contract_type=contract_type,
@@ -457,6 +504,10 @@ def recalculate_all_cycles(db: Session, case_id, default_amount: float | None = 
                 base_period=cyc.base_period,
                 comparison_period=cyc.comparison_period,
                 indices_config=cfg,
+                works_pre_tol=works_pre_tol,
+                reference_date=pre_tol_ref_date,
+                threshold_override=thr_ovr,
+                recognition_override=rec_ovr,
             )
             if "error" in result:
                 cyc.status = "waiting_data"

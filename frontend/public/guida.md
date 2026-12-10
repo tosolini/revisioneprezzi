@@ -51,7 +51,10 @@ Il passaggio numero due, per **Servizi, Forniture e Misti**, è quello relativo 
 
 Rimarrà in carico all’utente la ripartizione, se i codici sono più di uno, dei pesi in percentuale sulla suddivisione economica del contratto.
 
-Per i contratti di **Lavori**, il passaggio numero due propone la selezione delle **TOL** (Tipologie Omogenee Lavorazioni, obbligatorie per le procedure avviate dalla pubblicazione del D.M. MIT 743/2026). Per bandi o affidamenti precedenti è disponibile l'opzione **“Procedura antecedente al D.M. MIT 743/2026 (senza TOL)”**, che consente di cercare e selezionare una serie ISTAT di riferimento oppure più serie ponderate (con somma dei pesi pari al 100%, se previste nei documenti di gara).
+Per i contratti di **Lavori**, il passaggio numero due propone la selezione delle **TOL** (Tipologie Omogenee Lavorazioni, obbligatorie per le procedure avviate dalla pubblicazione del D.M. MIT 743/2026). Per bandi o affidamenti precedenti è disponibile l'opzione **“Procedura antecedente al D.M. MIT 743/2026 (senza TOL)”**, che consente di cercare e selezionare una serie ISTAT di riferimento oppure più serie ponderate (con somma dei pesi pari al 100%, se previste nei documenti di gara). In regime Pre-TOL, soglia e percentuale riconosciuta vengono determinate automaticamente in base al mese di aggiudicazione (periodo base):
+- **Dal 31/12/2024 al 26/04/2026** (post Correttivo D.Lgs. 209/2024): soglia **3%**, riconoscimento **90%** dell'eccedenza.
+- **Dal 01/07/2023 al 30/12/2024** (D.Lgs. 36/2023 testo originario): soglia **5%**, riconoscimento **80%** dell'eccedenza.
+- **Fino al 30/06/2023** (vecchio Codice D.Lgs. 50/2016): l'art. 60 D.Lgs. 36/2023 non si applica (prezzari regionali / L. 199/2025 art. 1, c. 490 o clausola art. 106), con possibilità di impostare soglia e percentuale riconosciuta.
 
 ![](screenshots/cpv.jpeg)
 

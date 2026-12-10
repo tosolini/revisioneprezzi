@@ -1,0 +1,381 @@
+import React from 'react'
+import {
+  formatItCurrency,
+  formatItNumber,
+  formatItPercent,
+  normalizeLegacyItNumbers,
+} from '../utils/formatters'
+
+interface ComponentRow {
+  series_id?: string
+  weight?: number
+  base_value?: number
+  comparison_value?: number
+  variation_percent?: number
+  contribution_percent?: number
+  used_base_period?: string | null
+  used_comparison_period?: string | null
+  base_exact?: boolean
+  comparison_exact?: boolean
+}
+
+interface CalcStepLike {
+  step?: number
+  description?: string
+  formula?: string
+  calculation?: string
+  result?: string
+  details?: Record<string, unknown>
+}
+
+export interface CalculationResultSectionProps {
+  title?: string
+  data: any
+  /** When true, omits outer card padding/shadow/margin so it fits cleanly inside a modal. */
+  embedded?: boolean
+}
+
+const fmtDetailValue = (v: unknown): string => {
+  if (v == null) return '—'
+  if (typeof v === 'number') return formatItNumber(v)
+  if (typeof v === 'string') return normalizeLegacyItNumbers(v)
+  if (typeof v === 'boolean') return String(v)
+  return JSON.stringify(v)
+}
+
+const renderCalcStepExtras = (step: CalcStepLike): React.ReactNode => {
+  const details = step.details ?? {}
+  const lines: string[] = []
+  if (step.step === 0) {
+    for (const key of ['tipo_contratto', 'soglia_attivazione', 'coefficiente_riconoscimento', 'riferimento']) {
+      if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
+    }
+  }
+  if (step.step === 1) {
+    for (const key of ['serie', 'periodo_base', 'valore_base', 'periodo_confronto', 'valore_confronto']) {
+      if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
+    }
+    for (const key of ['used_base_period', 'used_comparison_period']) {
+      if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
+    }
+    if (!Array.isArray(details['component_details']) && details['componenti'] && typeof details['componenti'] === 'object') {
+      const comps = Object.entries(details['componenti'] as Record<string, unknown>)
+        .map(([sid, w]) => `${sid} (${fmtDetailValue(w)}%)`)
+        .join(', ')
+      if (comps) lines.push(`componenti: ${comps}`)
+    }
+  }
+  const calc = typeof details['calculation'] === 'string' && details['calculation']
+    ? details['calculation'] as string
+    : (typeof step.calculation === 'string' ? step.calculation : null)
+  if (lines.length === 0 && !calc) return null
+  return (
+    <div style={{ marginTop: 6, fontSize: 11, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      {lines.map((line, i) => (
+        <div key={i} style={{ fontFamily: 'monospace', color: 'var(--color-text-secondary)' }}>{line}</div>
+      ))}
+      {calc && (
+        <div style={{ fontFamily: 'monospace', color: 'var(--color-text-primary)' }}>{normalizeLegacyItNumbers(calc)}</div>
+      )}
+    </div>
+  )
+}
+
+const sectionStyle: React.CSSProperties = {
+  background: 'var(--color-bg-card)',
+  borderRadius: 12,
+  padding: 24,
+  marginBottom: 16,
+  boxShadow: '0 1px 3px var(--color-shadow)',
+}
+
+const headerRowStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  marginBottom: 16,
+}
+
+const iconStyle: React.CSSProperties = {
+  width: 24,
+  height: 24,
+  marginRight: 8,
+  color: 'var(--color-primary)',
+  flexShrink: 0,
+}
+
+const hrStyle: React.CSSProperties = {
+  border: 'none',
+  borderTop: '1px solid #e5e7eb',
+  marginBottom: 16,
+}
+
+const labelStyle: React.CSSProperties = {
+  fontSize: 13,
+  color: 'var(--color-text-muted)',
+  marginBottom: 4,
+}
+
+const badgeStyle = (color: string): React.CSSProperties => ({
+  display: 'inline-block',
+  padding: '2px 10px',
+  borderRadius: 999,
+  fontSize: 13,
+  fontWeight: 600,
+  background: color === 'green' ? 'var(--color-bg-success)' : color === 'red' ? 'var(--color-bg-error)' : 'var(--color-border-lighter)',
+  color: color === 'green' ? 'var(--color-text-success)' : color === 'red' ? 'var(--color-text-error)' : 'var(--color-text-secondary)',
+})
+
+const thStyle: React.CSSProperties = {
+  padding: '8px 16px',
+  textAlign: 'left',
+  fontSize: 11,
+  fontWeight: 600,
+  color: 'var(--color-text-muted)',
+}
+
+const tdStyle: React.CSSProperties = {
+  padding: '12px 16px',
+}
+
+/**
+ * Shared renderer for the "Risultato Calcolo" report section, used both inside
+ * ReportV2View and inside the cycle-detail modal in RevisionCyclesPanel.
+ */
+export default function CalculationResultSection({
+  title = 'Risultato Calcolo',
+  data,
+  embedded = false,
+}: CalculationResultSectionProps) {
+  const wrapperStyle: React.CSSProperties = embedded
+    ? { padding: 0, margin: 0 }
+    : sectionStyle
+
+  if (!data || (!data.variation_percent && data.variation_percent !== 0)) {
+    return (
+      <div style={wrapperStyle}>
+        {!embedded && (
+          <>
+            <div style={headerRowStyle}>
+              <svg style={iconStyle} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 0v6m0-6L9 13" />
+              </svg>
+              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{title}</h3>
+            </div>
+            <hr style={hrStyle} />
+          </>
+        )}
+        <div style={{ background: 'var(--color-bg-info)', border: '1px solid #bfdbfe', borderRadius: 8, padding: 16 }}>
+          <p style={{ color: 'var(--color-text-info)', margin: 0, fontSize: 14 }}>
+            Calcolo non ancora eseguito. Completare i passaggi precedenti o calcolare il ciclo per visualizzare il risultato.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div style={wrapperStyle}>
+      {!embedded && (
+        <>
+          <div style={headerRowStyle}>
+            <svg style={iconStyle} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 0v6m0-6L9 13" />
+            </svg>
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{title}</h3>
+          </div>
+          <hr style={hrStyle} />
+        </>
+      )}
+
+      {data.base_link_applied && (
+        <div
+          style={{
+            marginBottom: 20,
+            padding: '10px 14px',
+            backgroundColor: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            borderRadius: 6,
+            fontSize: 13,
+            color: '#1e40af',
+          }}
+        >
+          <strong>Raccordo Basi ISTAT:</strong>{' '}
+          {typeof data.base_link_details === 'object' && data.base_link_details?.note
+            ? normalizeLegacyItNumbers(String(data.base_link_details.note))
+            : Array.isArray(data.base_link_details)
+            ? data.base_link_details.map((item: unknown) => normalizeLegacyItNumbers(String(item))).join('; ')
+            : 'Il calcolo attraversa il cambio di base ISTAT (Base 2015 -> Base 2025). È stato applicato il coefficiente di raccordo ufficiale ex Reg. UE 2025/1182.'}
+        </div>
+      )}
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+          gap: 20,
+          marginBottom: 24,
+        }}
+      >
+        <div>
+          <p style={labelStyle}>Variazione</p>
+          <p
+            style={{
+              fontSize: 34,
+              fontWeight: 700,
+              margin: 0,
+              color: data.variation_percent >= 0 ? 'var(--color-text-revision-down)' : 'var(--color-text-revision-up)',
+            }}
+          >
+            {formatItPercent(data.variation_percent, { decimals: 2, signed: true })}
+          </p>
+        </div>
+
+        <div>
+          <p style={{ ...labelStyle, marginBottom: 8 }}>Soglia</p>
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            {data.threshold_exceeded ? (
+              <svg style={{ width: 30, height: 30, color: 'var(--color-text-revision-down)', flexShrink: 0 }} fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+              </svg>
+            ) : (
+              <svg style={{ width: 30, height: 30, color: 'var(--color-text-revision-up)', flexShrink: 0 }} fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+              </svg>
+            )}
+            <span style={{ marginLeft: 8, fontWeight: 600 }}>{data.threshold_exceeded ? 'Superata' : 'Non Superata'}</span>
+          </div>
+        </div>
+
+        <div>
+          <p style={labelStyle}>Importo Revisionale</p>
+          <p
+            style={{
+              fontSize: 36,
+              fontWeight: 700,
+              margin: 0,
+              color:
+                data.revision_amount > 0
+                  ? 'var(--color-text-revision-down)'
+                  : data.revision_amount < 0
+                  ? 'var(--color-text-revision-up)'
+                  : 'var(--color-text-muted)',
+            }}
+          >
+            {formatItCurrency(data.revision_amount || 0, { signed: true })}
+          </p>
+          {data.revision_type && (
+            <span style={badgeStyle(data.revision_type === 'aumento' ? 'green' : 'red')}>
+              {data.revision_type === 'aumento' ? 'AUMENTO' : 'DECURTAZIONE'}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {data.formula_steps && data.formula_steps.length > 0 && (
+        <div style={{ marginTop: 20 }}>
+          <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 12 }}>
+            Dettaglio Calcolo Passo-Passo
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, border: '1px solid #e5e7eb' }}>
+              <thead>
+                <tr style={{ background: 'var(--color-bg-offset)' }}>
+                  <th style={{ ...thStyle, width: 60 }}>Step</th>
+                  <th style={thStyle}>Descrizione</th>
+                  <th style={thStyle}>Formula</th>
+                  <th style={thStyle}>Risultato</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.formula_steps.map((step: any, idx: number) => (
+                  <tr key={idx} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                    <td style={{ ...tdStyle, textAlign: 'center', fontWeight: 700 }}>{step.step}</td>
+                    <td style={tdStyle}>
+                      {step.description}
+                      {renderCalcStepExtras(step)}
+                      {Array.isArray(step.details?.component_details) && (
+                        <div style={{ marginTop: 8, fontSize: 11 }}>
+                          {step.details.component_details.map((c: ComponentRow, j: number) => (
+                            <div key={j} style={{ display: 'flex', gap: 12, padding: '2px 0', fontFamily: 'monospace' }}>
+                              <span style={{ minWidth: 190 }}>{c.series_id}</span>
+                              <span>{formatItPercent(c.weight, { maxDecimals: 2 })}</span>
+                              <span>I0 {formatItNumber(c.base_value)}{c.base_exact === false && c.used_base_period ? ` (usato ${c.used_base_period})` : ''}</span>
+                              <span>It {formatItNumber(c.comparison_value)}{c.comparison_exact === false && c.used_comparison_period ? ` (usato ${c.used_comparison_period})` : ''}</span>
+                              <span>Vi {formatItPercent(c.variation_percent, { maxDecimals: 4 })}</span>
+                              <span>→ {formatItPercent(c.contribution_percent, { maxDecimals: 4 })}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ ...tdStyle, fontFamily: 'monospace', fontSize: 12 }}>
+                      {typeof step.details?.formula === 'string' && step.details.formula
+                        ? step.details.formula
+                        : (step.formula || '—')}
+                    </td>
+                    <td style={{ ...tdStyle, fontFamily: 'monospace', fontSize: 12 }}>
+                      {typeof step.result === 'string' ? normalizeLegacyItNumbers(step.result) : step.result}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {(data.excess_percent != null || data.recognition_percent != null) && (
+        <div style={{ marginTop: 16, display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+          {data.excess_percent != null && (
+            <div>
+              <p style={labelStyle}>Quota eccedente</p>
+              <p style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>
+                {formatItPercent(data.excess_percent, { decimals: 4 })}
+              </p>
+            </div>
+          )}
+          {data.recognition_percent != null && (
+            <div>
+              <p style={labelStyle}>Coefficiente riconoscimento</p>
+              <p style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>
+                {formatItPercent(data.recognition_percent, { decimals: 2 })}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {Array.isArray(data.components) && data.components.length > 0 && (
+        <div style={{ marginTop: 24 }}>
+          <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 12 }}>
+            Dettaglio per componente (Art. 13 multi-oggetto)
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, border: '1px solid #e5e7eb' }}>
+              <thead>
+                <tr style={{ background: 'var(--color-bg-offset)' }}>
+                  <th style={thStyle}>Descrizione</th>
+                  <th style={{ ...thStyle, textAlign: 'right' }}>Variazione %</th>
+                  <th style={{ ...thStyle, textAlign: 'right' }}>Importo €</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.components.map((comp: any, idx: number) => (
+                  <tr key={idx} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                    <td style={tdStyle}>{comp.description || `Componente ${idx + 1}`}</td>
+                    <td style={{ ...tdStyle, textAlign: 'right', fontFamily: 'monospace' }}>
+                      {comp.variation_percent != null ? formatItPercent(comp.variation_percent, { decimals: 4, signed: true }) : '—'}
+                    </td>
+                    <td style={{ ...tdStyle, textAlign: 'right', fontFamily: 'monospace', fontWeight: 600 }}>
+                      {comp.revision_amount != null ? formatItCurrency(comp.revision_amount) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
