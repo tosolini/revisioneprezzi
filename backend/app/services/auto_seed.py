@@ -685,8 +685,27 @@ def _seed_tol_catalog(db: Session) -> None:
         db.commit()
         _log(f"tol_master: {master_changes} upserted")
 
-    for code, seq, _, _, _, _ in _TOL_MASTER_SEED:
+    for code, seq, short_desc, _, _, _ in _TOL_MASTER_SEED:
         series_id = f"FABABB{100 + seq:03d}"
+        idx_series = db.query(IndexSeries).filter_by(id=series_id).first()
+        if not idx_series:
+            db.add(
+                IndexSeries(
+                    id=series_id,
+                    name=f"{code} - {short_desc}",
+                    source="MIT/ISTAT",
+                    normative_category="TOL",
+                    classification_ref="tol",
+                    frequency="monthly",
+                )
+            )
+            series_changes += 1
+        elif idx_series.classification_ref != "tol":
+            idx_series.classification_ref = "tol"
+            if not idx_series.normative_category:
+                idx_series.normative_category = "TOL"
+            series_changes += 1
+
         existing_series = (
             db.query(TolIndexSeries).filter_by(tol_code=code, series_id=series_id).first()
         )

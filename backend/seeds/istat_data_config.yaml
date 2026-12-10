@@ -28,13 +28,13 @@ dataflows:
     # Codici TOL con descrizioni (da Tabella A.1 Allegato II.2-bis)
     series:
       - code: "AC_GAS_IRR_SEW"
-        name: "Acqua, gas, irrigazione, fognature"
+        name: "Acquedotti, gasdotti, irrigazione, fognature"
       - code: "ARC_RES_HE"
-        name: "Architettura residenziale riscaldata"
+        name: "Scavi archeologici e restauri di beni culturali"
       - code: "BUIL_ART_HEPROT"
-        name: "Edifici artistici riscaldati/protetti"
+        name: "Opere edili su edifici e manufatti soggetti a tutela dei beni culturali"
       - code: "BUIL_ART_NOHEPROT"
-        name: "Edifici artistici non riscaldati/non protetti"
+        name: "Opere edili su edifici e manufatti non soggetti a tutela dei beni culturali"
       - code: "DELIV_WASTE_FAC_DIS_REC"
         name: "Conferimento rifiuti, impianti di smaltimento e recupero"
       - code: "EARTDEM_ENV_NAT"

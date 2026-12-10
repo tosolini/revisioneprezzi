@@ -29,18 +29,18 @@ CLASSIFICATION_TO_EXPLORER: dict[str, str] = {
     "wages_ateco": "IR",
     "nic": "PC",
     "nic_ecoicop2": "PC",
+    "tol": "TOL",
 }
 
 _WAGES_ATECO_PREFIX = "ISTAT_WAGES_ATECO_"
 _ATECO_CLASSIFICATION_REFS = {"ppi", "ps_business", "wages", "wages_ateco"}
 
 # Mapping TOL: serie FABABB (usata dal calcolo) -> codice HOM_TYPE_WORK del dataflow ISTAT TOL.
-# Un codice ISTAT per TOL (il più rappresentativo); TOL.3 (scavi archeologici) non ha
-# corrispondente ISTAT e resta non mappabile.
+# Tutte e 20 le TOL hanno un codice HOM_TYPE_WORK corrispondente in 145_362_DCSC_INDICITOL_1.
 TOL_FABABB_TO_ISTAT: dict[str, str] = {
-    "FABABB101": "ARC_RES_HE",
+    "FABABB101": "BUIL_ART_NOHEPROT",
     "FABABB102": "BUIL_ART_HEPROT",
-    "FABABB103": None,  # type: ignore[dict-item]
+    "FABABB103": "ARC_RES_HE",
     "FABABB104": "EARTDEM_ENV_NAT",
     "FABABB105": "PAV_BITCONG",
     "FABABB106": "STSTRU_ENGWOART",
@@ -192,7 +192,8 @@ def build_sdmx_url(s: IndexSeries) -> str | None:
         # DATA_TYPE 85, MEASURE 4 = numero indice
         key = f"{prefix}.IT.85.4.{code}"
     elif explorer == "TOL":
-        key = f"{prefix}.IT.{code}"
+        # Dataflow 145_362_DCSC_INDICITOL_1: FREQ.REF_AREA.DATA_TYPE.ADJUSTMENT.HOM_TYPE_WORK
+        key = f"{prefix}.IT.INDTOL_CST_2022.N.{code}"
     else:  # PPI: 6 dimensioni FREQ.REF_AREA.DATA_TYPE.ADJUSTMENT.MARKET.NACE
         market = "D"
         for mkt in ("_D", "_E", "_T"):
@@ -201,7 +202,7 @@ def build_sdmx_url(s: IndexSeries) -> str | None:
                 break
         key = f"{prefix}.IT.IND_PRIC_2021.N.{market}.{code}"
 
-    start = "2026-01-01" if explorer == "PC" else "2024-01-01"
+    start = "2026-01-01" if explorer == "PC" else "2022-01-01" if explorer == "TOL" else "2024-01-01"
     return (
         f"https://esploradati.istat.it/SDMXWS/rest/data/IT1,{dataflow_id},1.0/"
         f"{key}/ALL/?detail=full&startPeriod={start}"
