@@ -3,15 +3,19 @@ API endpoint per calcolo revisione prezzi v2 (semplificato)
 Secondo D.lgs 36/2023 Allegato II.2-bis
 """
 
+import logging
 from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.index_import_query import IndexImportQuery, IndexImportQuerySeries
+from app.models.index_observation import IndexObservation
+from app.models.index_series import IndexSeries
 from app.services.revision_calculation_v2 import (
     calculate_multi_component_revision,
     calculate_period_coverage,
@@ -19,6 +23,7 @@ from app.services.revision_calculation_v2 import (
 )
 
 router = APIRouter(prefix="/calculation/v2", tags=["calculation-v2"])
+logger = logging.getLogger(__name__)
 
 
 # Request/Response Models
@@ -157,6 +162,56 @@ def period_coverage(request: CoverageRequest, db: Session = Depends(get_db)) -> 
         # Non bloccare la copertura se la tabella query non esiste o altro errore
         for entry in coverage:
             entry.setdefault("saved_query", None)
+    # Arricchisci con metadati serie (nome, etichette, conteggio e range osservazioni definitive)
+    try:
+        series_ids = [e["series_id"] for e in coverage if isinstance(e.get("series_id"), str)]
+        if series_ids:
+            from app.api.v1.indices import (
+                _ateco_labels_for_wages,
+                _ecoicop_labels_for_series,
+            )
+
+            series_objs = db.query(IndexSeries).filter(IndexSeries.id.in_(series_ids)).all()
+            series_by_id = {s.id: s for s in series_objs}
+            ateco_labels = _ateco_labels_for_wages(db, series_objs)
+            ecoicop_labels = _ecoicop_labels_for_series(db, series_objs)
+            obs_stats = (
+                db.query(
+                    IndexObservation.series_id,
+                    func.count(IndexObservation.id),
+                    func.min(IndexObservation.ref_period),
+                    func.max(IndexObservation.ref_period),
+                )
+                .filter(
+                    IndexObservation.series_id.in_(series_ids),
+                    IndexObservation.is_definitive.is_(True),
+                )
+                .group_by(IndexObservation.series_id)
+                .all()
+            )
+            stats_by_id = {
+                sid: (
+                    int(cnt),
+                    min_p.isoformat() if min_p else None,
+                    max_p.isoformat() if max_p else None,
+                )
+                for sid, cnt, min_p, max_p in obs_stats
+            }
+            for entry in coverage:
+                sid = entry.get("series_id")
+                if not isinstance(sid, str):
+                    continue
+                s_obj = series_by_id.get(sid)
+                cnt, min_p, max_p = stats_by_id.get(sid, (0, None, None))
+                entry["series_name"] = s_obj.name if s_obj else None
+                entry["frequency"] = s_obj.frequency if s_obj else None
+                entry["ateco_label"] = ateco_labels.get(sid)
+                entry["ecoicop_label"] = ecoicop_labels.get(sid)
+                entry["observation_count"] = cnt
+                entry["earliest_period"] = min_p
+                entry["latest_period"] = max_p
+    except Exception as exc:
+        logger.warning("Failed to enrich period coverage metadata: %s", exc, exc_info=True)
     return {
         "base_period": request.base_period.isoformat(),
         "comparison_period": request.comparison_period.isoformat(),

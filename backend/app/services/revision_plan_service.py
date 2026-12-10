@@ -215,10 +215,28 @@ def activate_plan(
 def ensure_cycles(
     db: Session, plan: RevisionPlan, contract_end: date | None = None
 ) -> list[RevisionCycle]:
-    existing = {c.comparison_period for c in plan.cycles}
     periods = generate_comparison_periods(plan.anchor_period, plan.frequency, contract_end)
+    period_set = set(periods)
+    # Rimuovi cicli non approvati obsoleti (es. anchor_period o frequenza cambiati)
+    stale_ids = [
+        c.id
+        for c in plan.cycles
+        if c.status != "approved"
+        and (c.base_period != plan.anchor_period or c.comparison_period not in period_set)
+    ]
+    if stale_ids:
+        db.query(RevisionResult).filter(RevisionResult.cycle_id.in_(stale_ids)).update(
+            {RevisionResult.cycle_id: None}, synchronize_session=False
+        )
+        db.query(RevisionCycle).filter(RevisionCycle.id.in_(stale_ids)).delete(
+            synchronize_session=False
+        )
+        db.flush()
+        db.refresh(plan, attribute_names=["cycles"])
+
+    existing = {c.comparison_period for c in plan.cycles}
     created: list[RevisionCycle] = []
-    seq = len(plan.cycles) + 1
+    seq = max((c.sequence_no for c in plan.cycles), default=0) + 1
     for p in periods:
         if p in existing:
             continue
@@ -259,8 +277,23 @@ def cycle_strict_check(
         freq = freq_map.get(sid)
         base = get_strict_index_observation(db, sid, cycle.base_period, freq)
         comp = get_strict_index_observation(db, sid, cycle.comparison_period, freq)
-        if base is None or comp is None:
-            return False, f"missing_data:{sid}"
+        base_lbl = cycle.base_period.strftime("%Y-%m")
+        comp_lbl = cycle.comparison_period.strftime("%Y-%m")
+        if base is None and comp is None:
+            return (
+                False,
+                f"Dati mancanti per {sid} nei periodi {base_lbl} e {comp_lbl}",
+            )
+        if base is None:
+            return (
+                False,
+                f"Dato mancante per {sid} nel periodo base {base_lbl}",
+            )
+        if comp is None:
+            return (
+                False,
+                f"Dato mancante per {sid} nel periodo di confronto {comp_lbl}",
+            )
     return True, None
 
 

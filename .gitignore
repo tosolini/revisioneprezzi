@@ -6,7 +6,9 @@ __pycache__/
 dist/
 *.egg
 .venv/
+.venv*/
 venv/
+venv*/
 
 # IDE
 .idea/
@@ -24,9 +26,12 @@ postgres_data/
 # Environment
 .env
 
-# Pytest
+# Pytest / Coverage / Ruff
 .pytest_cache/
+.ruff_cache/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
 
 # Project

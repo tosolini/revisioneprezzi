@@ -12,6 +12,11 @@ import WizardTimeline from '../components/WizardTimeline'
 import { asNullableString, asNumber, isRecord } from '../components/utils'
 import { printArea } from '../utils/printReport'
 import { formatItCurrency, formatItPercent } from '../utils/formatters'
+
+function openIstatCatalog(seriesId: string) {
+  const opened = window.open(`/catalogs/istat?q=${encodeURIComponent(seriesId)}`, '_blank', 'noopener,noreferrer')
+  if (opened) opened.opener = null
+}
 interface TolSelection {
   code: string
   weight: number
@@ -161,6 +166,13 @@ interface PeriodCoverage {
   satisfied: boolean
   missing: boolean
   saved_query?: { id: string; url: string; dataflow_id: string; key_part: string; end_period_strategy: string; start_period_strategy: string; last_run_at: string | null } | null
+  series_name?: string | null
+  frequency?: string | null
+  ateco_label?: string | null
+  ecoicop_label?: string | null
+  observation_count?: number
+  earliest_period?: string | null
+  latest_period?: string | null
 }
 
 function toSavedQueryRef(v: unknown): SavedQueryRef | null {
@@ -1556,7 +1568,7 @@ export default function CaseWizardV2() {
     } finally {
       setCoverageLoading(false)
     }
-  }, [currentStep, mappings, data.base_period, data.comparison_period, data.cpv_selections])
+  }, [currentStep, mappings, data.base_period, data.comparison_period, data.cpv_selections, data.contract_type, data.works_pre_tol, data.indices_config?.single_series_id])
 
   useEffect(() => {
     void fetchPeriodCoverage()
@@ -1673,10 +1685,7 @@ export default function CaseWizardV2() {
       const updated = details ? String(details['updated'] ?? '0') : '0'
       const suffix = isRecord(body) && isRecord(body['resolved_meta']) && typeof body['resolved_meta']['endPeriod'] === 'string' && body['url'] !== body['original_url'] ? ` (endPeriod ${String(body['resolved_meta']['endPeriod'])})` : ''
       setSdmxReloadMsg(prev => ({ ...prev, [seriesId]: { status: 'done', msg: `Riscaricata ${cov?.saved_query?.dataflow_id ?? seriesId}: ${added} aggiunte, ${updated} aggiornate${suffix}` } }))
-      await fetchPeriodCoverage()
-      // se la serie era non disponibile, aggiorna anche i mapping per riflettere dati nuovi
-      // trigger leggero: ricarica mapping senza cambiare pesi
-      // (fetchMappings già chiamato all'ingresso step; qui solo coverage basta)
+      await refreshIndicesState()
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e)
       setSdmxReloadMsg(prev => ({ ...prev, [seriesId]: { status: 'error', msg } }))
@@ -1769,6 +1778,7 @@ export default function CaseWizardV2() {
         ? body.filter(isRecord).map(s => ({
             id: String(s['id'] ?? ''),
             name: String(s['name'] ?? s['id'] ?? ''),
+            frequency: typeof s['frequency'] === 'string' ? s['frequency'] : null,
             ateco_label: typeof s['ateco_label'] === 'string' ? s['ateco_label'] : null,
             ecoicop_label: typeof s['ecoicop_label'] === 'string' ? s['ecoicop_label'] : null,
           })).filter(s => s.id.length > 0)
@@ -2090,7 +2100,7 @@ export default function CaseWizardV2() {
       if (list.length > 0 && !selectedCycleId) {
         const firstOpen = list.find((c: any) => c.status !== 'approved') || list[0]
         setSelectedCycleId(firstOpen.id)
-        setCycleAmount(firstOpen.amount ?? 0)
+        setCycleAmount(firstOpen.amount != null && firstOpen.amount > 0 ? firstOpen.amount : (dataRef.current.amount || 0))
       }
     } catch (e) {
       console.warn('Caricamento cicli fallito', e)
@@ -2263,7 +2273,7 @@ export default function CaseWizardV2() {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: cov.saved_query ? 0 : 6, marginLeft: cov.saved_query ? 8 : 0 }}>
             <button
               type="button"
-              onClick={() => seriesId && window.open(`/catalogs/istat?q=${encodeURIComponent(seriesId)}`, '_blank')}
+              onClick={() => seriesId && openIstatCatalog(seriesId)}
               title="Apri la scheda dell'indice nel Catalogo ISTAT per consultare i dati ed accedere a EsploraDati"
               style={{
                 padding: '4px 10px',
@@ -2382,7 +2392,7 @@ export default function CaseWizardV2() {
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: cov.saved_query ? 0 : 6, marginLeft: cov.saved_query ? 8 : 0 }}>
           <button
             type="button"
-            onClick={() => seriesId && window.open(`/catalogs/istat?q=${encodeURIComponent(seriesId)}`, '_blank')}
+            onClick={() => seriesId && openIstatCatalog(seriesId)}
             title="Apri la scheda dell'indice nel Catalogo ISTAT per consultare i dati ed accedere a EsploraDati"
             style={{
               padding: '4px 10px',
@@ -2877,38 +2887,56 @@ export default function CaseWizardV2() {
                     <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-text-muted)' }}>
                       Seleziona serie ISTAT di riferimento
                     </div>
-                    {data.indices_config?.single_series_id && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 10,
-                          padding: '10px 12px',
-                          borderRadius: 10,
-                          background: 'var(--color-bg-info)',
-                          border: '1px solid var(--color-border-info)',
-                        }}
-                      >
-                        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary)', fontFamily: 'ui-monospace, monospace' }}>
-                          ✓ {data.indices_config.single_series_id}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setDataField('indices_config', undefined)}
+                    {data.indices_config?.single_series_id && (() => {
+                      const selectedOpt = indexSearch['__works_pre_tol__']?.results.find(
+                        r => r.id === data.indices_config?.single_series_id
+                      )
+                      const selectedDesc = selectedOpt
+                        ? [
+                            selectedOpt.name && selectedOpt.name !== selectedOpt.id ? selectedOpt.name : null,
+                            selectedOpt.ecoicop_label || (selectedOpt.ateco_label && selectedOpt.ateco_label !== selectedOpt.name ? selectedOpt.ateco_label : null),
+                          ].filter(Boolean).join(' — ')
+                        : null
+                      return (
+                        <div
                           style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: 'var(--color-text-muted)',
-                            cursor: 'pointer',
-                            fontSize: 12,
-                            fontWeight: 600,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            background: 'var(--color-bg-info)',
+                            border: '1px solid var(--color-border-info)',
                           }}
                         >
-                          Cambia
-                        </button>
-                      </div>
-                    )}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary)', fontFamily: 'ui-monospace, monospace' }}>
+                              ✓ {data.indices_config.single_series_id}
+                            </div>
+                            {selectedDesc && (
+                              <div style={{ fontSize: 12, color: 'var(--color-text-primary)' }}>
+                                {selectedDesc}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDataField('indices_config', undefined)}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--color-text-muted)',
+                              cursor: 'pointer',
+                              fontSize: 12,
+                              fontWeight: 600,
+                            }}
+                          >
+                            Cambia
+                          </button>
+                        </div>
+                      )
+                    })()}
                     <div style={{ display: 'flex', gap: 8 }}>
                       <input
                         type="text"
@@ -2977,10 +3005,27 @@ export default function CaseWizardV2() {
                                 gap: 2,
                               }}
                             >
-                              <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12.5, fontWeight: 700, color: 'var(--color-primary)' }}>
-                                {s.id}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12.5, fontWeight: 700, color: 'var(--color-primary)' }}>
+                                  {s.id}
+                                </span>
+                                {s.frequency && (
+                                  <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
+                                    {s.frequency}
+                                  </span>
+                                )}
+                              </div>
+                              <span style={{ fontSize: 12.5, color: 'var(--color-text-primary)' }}>
+                                {s.name}
+                                {s.ateco_label && s.ateco_label !== s.name && (
+                                  <span style={{ color: 'var(--color-text-muted)' }}> — {s.ateco_label}</span>
+                                )}
                               </span>
-                              <span style={{ fontSize: 12.5, color: 'var(--color-text-primary)' }}>{s.name}</span>
+                              {s.ecoicop_label && (
+                                <span style={{ fontSize: 12, color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
+                                  {s.ecoicop_label}
+                                </span>
+                              )}
                             </button>
                           )
                         })}
@@ -3494,7 +3539,9 @@ export default function CaseWizardV2() {
                   Pesi e serie ISTAT
                 </h2>
                 <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5, color: 'var(--color-text-muted)', maxWidth: 580 }}>
-                  Associazione CPV → indici secondo Tabella D (All. II.2-bis). Verifica i pesi e la disponibilità dei dati prima di calcolare.
+                  {data.contract_type === 'works' && data.works_pre_tol
+                    ? 'Verifica la disponibilità dei dati, l’ultimo periodo aggiornato e la query SDMX della serie ISTAT selezionata prima di calcolare.'
+                    : 'Associazione CPV → indici secondo Tabella D (All. II.2-bis). Verifica i pesi e la disponibilità dei dati prima di calcolare.'}
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, alignSelf: 'center' }}>
@@ -3538,6 +3585,222 @@ export default function CaseWizardV2() {
                 {indicesRefreshFeedback}
               </div>
             )}
+
+            {data.contract_type === 'works' && data.works_pre_tol && data.indices_config?.single_series_id && (() => {
+              const sid = data.indices_config.single_series_id
+              const cov = periodCoverage?.[sid]
+              const searchMatch = indexSearch['__works_pre_tol__']?.results.find(r => r.id === sid)
+              const seriesName = cov?.series_name ?? searchMatch?.name ?? null
+              const atecoLabel = cov?.ateco_label ?? searchMatch?.ateco_label ?? null
+              const ecoicopLabel = cov?.ecoicop_label ?? searchMatch?.ecoicop_label ?? null
+              const freq = cov?.frequency ?? searchMatch?.frequency ?? null
+              const reloading = !!sdmxReloading[sid]
+              const reloadMsg = sdmxReloadMsg[sid]
+              const obsCount = cov?.observation_count ?? null
+              const latestPeriod = cov?.latest_period ? cov.latest_period.slice(0, 7) : null
+              const earliestPeriod = cov?.earliest_period ? cov.earliest_period.slice(0, 7) : null
+              const showStandaloneSdmxRow = !!cov && cov.satisfied && !cov.missing
+              return (
+                <div
+                  style={{
+                    padding: 16,
+                    borderRadius: 12,
+                    border: '1.5px solid var(--color-border-light)',
+                    background: 'var(--color-bg-card)',
+                    boxShadow: '0 1px 3px var(--color-shadow)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          fontFamily: 'ui-monospace, monospace',
+                          fontSize: 13,
+                          fontWeight: 800,
+                          color: 'var(--color-primary)',
+                          background: 'var(--color-bg-info)',
+                          border: '1px solid var(--color-border-info)',
+                          padding: '3px 8px',
+                          borderRadius: 8,
+                        }}
+                      >
+                        {sid}
+                      </span>
+                      {freq && (
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: 'var(--color-text-muted)',
+                            background: 'var(--color-bg-muted)',
+                            border: '1px solid var(--color-border-light)',
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                          }}
+                        >
+                          {freq}
+                        </span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-muted)' }}>Peso: 100%</span>
+                  </div>
+
+                  {(seriesName || atecoLabel || ecoicopLabel) && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      {seriesName && (
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                          {seriesName}
+                          {atecoLabel && atecoLabel !== seriesName && (
+                            <span style={{ fontWeight: 400, color: 'var(--color-text-muted)' }}> — {atecoLabel}</span>
+                          )}
+                        </div>
+                      )}
+                      {!seriesName && atecoLabel && (
+                        <div style={{ fontSize: 13, color: 'var(--color-text-primary)' }}>{atecoLabel}</div>
+                      )}
+                      {ecoicopLabel && (
+                        <div style={{ fontSize: 12, color: 'var(--color-text-muted)', fontStyle: 'italic' }}>{ecoicopLabel}</div>
+                      )}
+                    </div>
+                  )}
+
+                  {coverageLoading ? (
+                    <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Verifica disponibilità dati e copertura periodi…</div>
+                  ) : cov ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ fontSize: 12.5, color: 'var(--color-text-secondary)', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                        {obsCount != null && obsCount > 0 ? (
+                          <span>
+                            Dati in archivio: <strong>{obsCount}</strong> osservazioni ({earliestPeriod} → <strong>{latestPeriod}</strong>)
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--color-text-error)', fontWeight: 600 }}>
+                            Nessun dato definitivo presente in archivio per questa serie.
+                          </span>
+                        )}
+                        {cov.saved_query ? (
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              background: 'var(--color-bg-info)',
+                              border: '1px solid var(--color-border-info)',
+                              color: 'var(--color-text-info)',
+                              fontWeight: 600,
+                            }}
+                          >
+                            Query SDMX attiva ({cov.saved_query.dataflow_id})
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              background: 'var(--color-bg-muted)',
+                              border: '1px solid var(--color-border-light)',
+                              color: 'var(--color-text-muted)',
+                            }}
+                          >
+                            Nessuna query SDMX
+                          </span>
+                        )}
+                      </div>
+
+                      {coverageNote(sid)}
+
+                      {showStandaloneSdmxRow && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+                          {cov.saved_query ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleReloadSdmx(sid)}
+                                disabled={reloading}
+                                title={`Riscarica ${cov.saved_query.dataflow_id} — end:${cov.saved_query.end_period_strategy} start:${cov.saved_query.start_period_strategy}`}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: 8,
+                                  fontSize: 12,
+                                  lineHeight: 1,
+                                  border: '1px solid var(--color-border)',
+                                  background: 'var(--color-bg-card)',
+                                  color: 'var(--color-text-secondary)',
+                                  cursor: reloading ? 'not-allowed' : 'pointer',
+                                  opacity: reloading ? 0.6 : 1,
+                                }}
+                              >
+                                {reloading ? 'Ricarica…' : '⟳ Ricarica dati'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void openEditSdmx(sid)}
+                                disabled={reloading}
+                                title="Modifica query SDMX (URL e strategie date)"
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: 8,
+                                  fontSize: 12,
+                                  lineHeight: 1,
+                                  border: '1px solid var(--color-border)',
+                                  background: 'var(--color-bg-card)',
+                                  color: 'var(--color-text-secondary)',
+                                  cursor: reloading ? 'not-allowed' : 'pointer',
+                                  opacity: reloading ? 0.6 : 1,
+                                }}
+                              >
+                                ✎
+                              </button>
+                            </>
+                          ) : (
+                            <span style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+                              Nessuna query SDMX registrata per questa serie.
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openIstatCatalog(sid)}
+                            title="Apri la scheda dell'indice nel Catalogo ISTAT"
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: 8,
+                              fontSize: 12,
+                              lineHeight: 1,
+                              border: '1px solid var(--color-border)',
+                              background: 'var(--color-bg-card)',
+                              color: 'var(--color-text-primary)',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            <span>Scheda Indice ISTAT</span>
+                            <span aria-hidden style={{ fontSize: 11 }}>↗</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {showStandaloneSdmxRow && reloadMsg && (
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            color: reloadMsg.status === 'done' ? 'var(--color-text-success)' : 'var(--color-text-error)',
+                            lineHeight: 1.4,
+                          }}
+                        >
+                          {reloadMsg.msg}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })()}
 
             {data.cpv_selections.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -3633,7 +3896,7 @@ export default function CaseWizardV2() {
                 selectedCycleId={selectedCycleId}
                 onSelectCycle={async c => {
                   setSelectedCycleId(c.id)
-                  setCycleAmount(c.amount != null ? c.amount : cycleAmount)
+                  setCycleAmount(c.amount != null && c.amount > 0 ? c.amount : (cycleAmount || data.amount || 0))
                   try {
                     const rr = await fetch(`/api/v1/report/v2/cases/${id}?cycle=${c.id}`)
                     if (rr.ok) setReportData(await rr.json())
