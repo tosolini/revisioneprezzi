@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.6** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.7** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,12 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.3.7
+
+- **Favicon e icona navbar**: aggiunta l'icona vettoriale SVG ([`frontend/public/favicon.svg`](frontend/public/favicon.svg)) collegata in `index.html` e mostrata davanti a *Revisione Prezzi* nella barra di navigazione principale (`Layout.tsx`).
+- **Ordine menu principale**: spostata la voce **Indici ISTAT** subito dopo **Dashboard** nella navbar.
+- **Contrasto tema scuro in Indici ISTAT**: corretti i colori di pulsanti (`Importa Query SDMX`, `Importa CSV`, `+ Importa Query SDMX`, `Annulla`) e link al Registro SDMX in `IstatCatalog.tsx` per garantire leggibilità in dark mode.
 
 ## Novità nella 1.3.6
 
