@@ -55,28 +55,40 @@ export default function TolSelector({
       const remaining = value.filter(s => s.code !== code)
       if (remaining.length === 0) {
         onChange([])
+      } else if (remaining.length === 1) {
+        onChange([{ ...remaining[0], weight: 100 }])
       } else {
-        const n = remaining.length
-        const w = Math.floor(100 / n)
-        const rem = 100 - w * n
-        const adjusted = remaining.map((s, i) => ({ ...s, weight: w + (i === 0 ? rem : 0) }))
-        onChange(adjusted)
+        onChange(remaining)
       }
     } else {
       if (!multiSelect) {
         onChange([{ code, weight: 100 }])
+      } else if (value.length === 0) {
+        onChange([{ code, weight: 100 }])
+      } else if (value.length === 1 && Math.abs(value[0].weight - 100) < 0.01) {
+        onChange([{ ...value[0], weight: 50 }, { code, weight: 50 }])
       } else {
-        const n = value.length + 1
-        const w = Math.floor(100 / n)
-        const rem = 100 - w * n
-        const adjusted = value.map((s, i) => ({ ...s, weight: w + (i === 0 ? rem : 0) }))
-        onChange([...adjusted, { code, weight: w }])
+        const currentSum = value.reduce((sum, s) => sum + s.weight, 0)
+        const remainingWeight = Math.max(0, Number((100 - currentSum).toFixed(2)))
+        onChange([...value, { code, weight: remainingWeight }])
       }
     }
   }
 
   const handleWeightChange = (code: string, weight: number) => {
-    onChange(value.map(s => (s.code === code ? { ...s, weight } : s)))
+    const safeWeight = multiSelect && value.length === 1 ? 100 : (Number.isFinite(weight) ? Math.max(0, Math.min(100, weight)) : 0)
+    onChange(value.map(s => (s.code === code ? { ...s, weight: safeWeight } : s)))
+  }
+
+  const handleDistributeEvenly = () => {
+    if (disabled || value.length < 2) return
+    const base = Math.floor(10000 / value.length) / 100
+    onChange(
+      value.map((s, i) => ({
+        ...s,
+        weight: i === 0 ? Number((100 - base * (value.length - 1)).toFixed(2)) : base,
+      })),
+    )
   }
 
   const handleViewDetails = async (code: string) => {
@@ -299,9 +311,9 @@ export default function TolSelector({
                           type="number"
                           min={0}
                           max={100}
-                          step={0.1}
+                          step={0.01}
                           value={selected.weight}
-                          onChange={e => handleWeightChange(tol.code, parseFloat(e.target.value) || 0)}
+                          onChange={e => handleWeightChange(tol.code, parseFloat(e.target.value))}
                           disabled={disabled}
                           style={{
                             width: 72,
@@ -340,14 +352,64 @@ export default function TolSelector({
             gap: 8,
           }}
         >
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
-            Riepilogo selezione
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
+              Riepilogo selezione e pesi
+            </div>
+            {multiSelect && value.length > 1 && (
+              <button
+                type="button"
+                onClick={handleDistributeEvenly}
+                disabled={disabled}
+                style={{
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-bg-card)',
+                  color: 'var(--color-text-secondary)',
+                  borderRadius: 8,
+                  padding: '3px 8px',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  cursor: disabled ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Ripartisci equamente
+              </button>
+            )}
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {value.map(sel => (
-              <div key={sel.code} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+              <div key={sel.code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: 13 }}>
                 <span style={{ fontFamily: 'ui-monospace, monospace', fontWeight: 600, color: 'var(--color-text-primary)' }}>{sel.code}</span>
-                {multiSelect && <span style={{ fontWeight: 700, color: 'var(--color-text-secondary)' }}>{formatItPercent(sel.weight, { decimals: 1 })}</span>}
+                {multiSelect && value.length > 1 ? (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.01}
+                      value={sel.weight}
+                      onChange={e => handleWeightChange(sel.code, parseFloat(e.target.value))}
+                      disabled={disabled}
+                      aria-label={`Peso percentuale ${sel.code}`}
+                      style={{
+                        width: 78,
+                        padding: '4px 8px',
+                        borderRadius: 8,
+                        border: '1.5px solid var(--color-border)',
+                        background: 'var(--color-bg-input)',
+                        color: 'var(--color-text-primary)',
+                        fontSize: 13,
+                        fontWeight: 700,
+                        fontFamily: 'ui-monospace, monospace',
+                        textAlign: 'right',
+                        outline: 'none',
+                      }}
+                    />
+                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-muted)' }}>%</span>
+                  </label>
+                ) : (
+                  multiSelect && <span style={{ fontWeight: 700, color: 'var(--color-text-secondary)' }}>{formatItPercent(sel.weight, { decimals: 1 })}</span>
+                )}
               </div>
             ))}
           </div>

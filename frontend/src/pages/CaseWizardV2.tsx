@@ -2242,7 +2242,10 @@ export default function CaseWizardV2() {
             const total = entries.reduce((sum, e) => sum + e.weight, 0)
             return Math.abs(total - 100) < 0.01
           }
-          return (data.tol_selections?.length ?? 0) > 0
+          const sels = data.tol_selections ?? []
+          if (sels.length === 0) return false
+          const total = sels.reduce((sum, s) => sum + (s.weight ?? 0), 0)
+          return Math.abs(total - 100) < 0.01
         }
         return data.contract_type !== '' && data.cpv_selections.length > 0 && !mappingLoading && mappingIssues().length === 0
       default:
