@@ -363,7 +363,7 @@ def test_sample_saved_queries_status_check(client, db, monkeypatch):
 
 
 def test_build_sdmx_url_tol_dimensions():
-    """Verifica che la chiave SDMX per TOL contenga INDTOL_CST_2022.N.{code} e copra tutte le 20 TOL."""
+    """Verifica chiave SDMX TOL (INDTOL_CST_2022.N.{code}) e copertura 20/20."""
     from app.services.sdmx_backfill import TOL_FABABB_TO_ISTAT, TOL_ISTAT_TO_FABABB
 
     assert len(TOL_FABABB_TO_ISTAT) == 20

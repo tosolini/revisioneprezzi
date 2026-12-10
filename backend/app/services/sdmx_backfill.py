@@ -202,7 +202,12 @@ def build_sdmx_url(s: IndexSeries) -> str | None:
                 break
         key = f"{prefix}.IT.IND_PRIC_2021.N.{market}.{code}"
 
-    start = "2026-01-01" if explorer == "PC" else "2022-01-01" if explorer == "TOL" else "2024-01-01"
+    if explorer == "PC":
+        start = "2026-01-01"
+    elif explorer == "TOL":
+        start = "2022-01-01"
+    else:
+        start = "2024-01-01"
     return (
         f"https://esploradati.istat.it/SDMXWS/rest/data/IT1,{dataflow_id},1.0/"
         f"{key}/ALL/?detail=full&startPeriod={start}"
