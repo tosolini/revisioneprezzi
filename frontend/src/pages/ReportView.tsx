@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router'
 import { api, ReportResponse } from '../api/client'
 import ReportV2View, { ReportData } from '../components/ReportV2View'
 import RevisionCyclesPanel, { RevisionCycleItem } from '../components/RevisionCyclesPanel'
+import { cycleStatusLabel } from '../components/utils'
 import { printArea } from '../utils/printReport'
 
 export default function ReportView() {
@@ -15,6 +16,7 @@ export default function ReportView() {
   const [selectedCycleId, setSelectedCycleId] = useState<string>('')
   const [cycleAmount, setCycleAmount] = useState<number>(0)
   const [loading, setLoading] = useState(true)
+  const [cycleReportLoading, setCycleReportLoading] = useState(false)
   const [error, setError] = useState('')
   const [pdfState, setPdfState] = useState<{ status: 'idle' | 'loading' | 'error'; message?: string }>({ status: 'idle' })
   const printRef = useRef<HTMLDivElement>(null)
@@ -111,12 +113,58 @@ export default function ReportView() {
   if (error) return <div style={{ color: 'var(--color-text-error)', padding: 24 }}>{error}</div>
 
   const hasVisual = !!reportData
+  const activeCycle = cycles.find(c => c.id === selectedCycleId) || null
+  const activeCycleLabel = activeCycle
+    ? {
+        sequenceNo: activeCycle.sequence_no,
+        comparisonPeriod: activeCycle.comparison_period?.slice(0, 7) || '—',
+        statusLabel: cycleStatusLabel(activeCycle.status),
+      }
+    : null
+
+  const cyclesPanelNode = id && planData && cycles.length > 0 ? (
+    <RevisionCyclesPanel
+      caseId={id}
+      planData={planData}
+      cycles={cycles}
+      selectedCycleId={selectedCycleId}
+      onSelectCycle={async c => {
+        setSelectedCycleId(c.id)
+        setCycleAmount(c.amount != null ? c.amount : cycleAmount)
+        setCycleReportLoading(true)
+        try {
+          const rr = await fetch(`/api/v1/report/v2/cases/${id}?cycle=${c.id}`)
+          if (rr.ok) setReportData(await rr.json())
+        } catch { /* ignore */ } finally {
+          setCycleReportLoading(false)
+        }
+      }}
+      cycleAmount={cycleAmount}
+      onChangeCycleAmount={setCycleAmount}
+      onCyclesUpdated={loadCycles}
+      onReportUpdated={setReportData}
+      onError={setError}
+      thresholdPercent={
+        ((reportData as unknown as ReportData)?.sections?.find(s => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
+      }
+      reportData={reportData}
+      reportLoading={cycleReportLoading}
+      onScrollToReport={() => {
+        const target = document.getElementById('report-calculation-section') || printRef.current
+        target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }}
+    />
+  ) : null
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto' }}>
       {hasVisual ? (
         <div id="print-area-report" ref={printRef}>
-          <ReportV2View reportData={reportData as unknown as ReportData} />
+          <ReportV2View
+            reportData={reportData as unknown as ReportData}
+            activeCycleLabel={activeCycleLabel}
+            cyclesSlot={cyclesPanelNode}
+          />
         </div>
       ) : (
         <div
@@ -139,30 +187,7 @@ export default function ReportView() {
         </p>
       )}
 
-      {id && planData && cycles.length > 0 && (
-        <RevisionCyclesPanel
-          caseId={id}
-          planData={planData}
-          cycles={cycles}
-          selectedCycleId={selectedCycleId}
-          onSelectCycle={async c => {
-            setSelectedCycleId(c.id)
-            setCycleAmount(c.amount != null ? c.amount : cycleAmount)
-            try {
-              const rr = await fetch(`/api/v1/report/v2/cases/${id}?cycle=${c.id}`)
-              if (rr.ok) setReportData(await rr.json())
-            } catch { /* ignore */ }
-          }}
-          cycleAmount={cycleAmount}
-          onChangeCycleAmount={setCycleAmount}
-          onCyclesUpdated={loadCycles}
-          onReportUpdated={setReportData}
-          onError={setError}
-          thresholdPercent={
-            ((reportData as unknown as ReportData)?.sections?.find(s => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
-          }
-        />
-      )}
+      {!hasVisual && cyclesPanelNode}
 
       <div
         className="no-print"

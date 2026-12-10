@@ -196,7 +196,7 @@ function renderAmounts(d: AnyRecord): AnyRecord[] {
     ),
   ];
   if (d.stipulation_date) cols.push(pair('Data stipula', itDate(d.stipulation_date)));
-  if (d.execution_start_date) cols.push(pair('Data avvio esecuzione', itDate(d.execution_start_date)));
+  if (d.execution_start_date) cols.push(pair('Data emissione SAL', itDate(d.execution_start_date)));
   if (d.contract_end_date) cols.push(pair('Termine contratto', itDate(d.contract_end_date)));
   if (d.duration_months != null) cols.push(pair('Durata (mesi)', str(d.duration_months)));
   out.push({ columns: [{ stack: cols.filter((_, i) => i % 2 === 0) }, { stack: cols.filter((_, i) => i % 2 === 1) }], columnGap: 16, margin: [0, 0, 0, 4] });

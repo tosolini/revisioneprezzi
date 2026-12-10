@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.9** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.4.0** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,12 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.4.0
+
+- **Regimi temporali Lavori Pre-TOL (D.M. MIT 743/2026):** soglia e coefficiente di riconoscimento risolti automaticamente in base alla data di aggiudicazione (`base_period`): `3% / 90%` (dal 31/12/2024 al 26/04/2026, Correttivo D.Lgs. 209/2024), `5% / 80%` (dal 01/07/2023 al 30/12/2024, D.Lgs. 36/2023 originario), e avviso normativo con parametri personalizzabili per gare fino al 30/06/2023 (D.Lgs. 50/2016).
+- **Approvvigionamento ISTAT Costi di Costruzione (base 2021):** aggiunte al catalogo e mappate su SDMX (`145_361_DF_DCSC_FABBRESID_1_7` e `145_361_DF_DCSC_FABBRESID_1_8`) le serie ufficiali `ISTAT_CC_CAPANNONE_2021`, `ISTAT_CC_FABBRESID_2021` e `ISTAT_CC_TRONCOSTRAD_2021`.
+- **Cicli ricorrenti e UI Report:** migliorata la modale dei cicli di revisione e la visualizzazione dei risultati di calcolo nel report.
 
 ## Novità nella 1.3.9
 

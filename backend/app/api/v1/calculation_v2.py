@@ -17,9 +17,11 @@ from app.models.index_import_query import IndexImportQuery, IndexImportQuerySeri
 from app.models.index_observation import IndexObservation
 from app.models.index_series import IndexSeries
 from app.services.revision_calculation_v2 import (
+    NORMATIVE_PARAMS,
     calculate_multi_component_revision,
     calculate_period_coverage,
     calculate_price_revision,
+    resolve_normative_params,
 )
 
 router = APIRouter(prefix="/calculation/v2", tags=["calculation-v2"])
@@ -65,6 +67,26 @@ class CalculationRequest(BaseModel):
             "al confronto. Da non esporre; per soli allineamenti puntuali."
         ),
     )
+    works_pre_tol: bool = Field(
+        default=False,
+        description="True per lavori antecedenti al D.M. MIT 743/2026 (senza TOL)",
+    )
+    reference_date: date | None = Field(
+        default=None,
+        description=(
+            "Data di riferimento (aggiudicazione) per determinare il regime lavori pre-TOL; "
+            "se omessa si usa base_period"
+        ),
+    )
+    threshold_percent_override: float | None = Field(
+        default=None, ge=0, le=100, description="Soglia personalizzata (regime D.Lgs. 50/2016)"
+    )
+    recognition_rate_percent_override: float | None = Field(
+        default=None,
+        ge=0,
+        le=100,
+        description="Coefficiente personalizzato (regime D.Lgs. 50/2016)",
+    )
 
 
 class MultiComponentRequest(BaseModel):
@@ -83,6 +105,10 @@ class MultiComponentRequest(BaseModel):
             "al confronto. Da non esporre; per soli allineamenti puntuali."
         ),
     )
+    works_pre_tol: bool = Field(default=False)
+    reference_date: date | None = Field(default=None)
+    threshold_percent_override: float | None = Field(default=None, ge=0, le=100)
+    recognition_rate_percent_override: float | None = Field(default=None, ge=0, le=100)
 
 
 def _raise_inverted_periods(base_period: date, comparison_period: date) -> None:
@@ -255,6 +281,10 @@ def calculate(request: CalculationRequest, db: Session = Depends(get_db)) -> dic
             base_period=request.base_period,
             comparison_period=request.comparison_period,
             indices_config=indices_config,
+            works_pre_tol=request.works_pre_tol,
+            reference_date=request.reference_date,
+            threshold_override=request.threshold_percent_override,
+            recognition_override=request.recognition_rate_percent_override,
         )
 
         if "error" in result:
@@ -292,6 +322,10 @@ def calculate_multi_component(
             components=request.components,
             base_period=request.base_period,
             comparison_period=request.comparison_period,
+            works_pre_tol=request.works_pre_tol,
+            reference_date=request.reference_date,
+            threshold_override=request.threshold_percent_override,
+            recognition_override=request.recognition_rate_percent_override,
         )
 
         if "error" in result:
@@ -310,25 +344,35 @@ def calculate_multi_component(
 
 
 @router.get("/parameters/{contract_type}")
-def get_normative_parameters(contract_type: str) -> dict:
+def get_normative_parameters(
+    contract_type: str,
+    works_pre_tol: bool = False,
+    reference_date: date | None = None,
+) -> dict:
     """
     Ritorna i parametri normativi per un tipo di contratto
 
     Path params:
     - contract_type: works|services|supplies|mixed
 
-    Returns:
-        threshold_percent, recognition_rate_percent, reference
-    """
-    from app.services.revision_calculation_v2 import NORMATIVE_PARAMS
+    Query params (opzionali):
+    - works_pre_tol: True per lavori ante D.M. MIT 743/2026
+    - reference_date: data di riferimento (YYYY-MM-DD)
 
+    Returns:
+        threshold_percent, recognition_rate_percent, reference, regime, art60_applicable
+    """
     if contract_type not in NORMATIVE_PARAMS:
         raise HTTPException(
             status_code=400,
             detail="Tipo contratto non valido. Valori ammessi: works, services, supplies, mixed",
         )
 
-    return NORMATIVE_PARAMS[contract_type]
+    return resolve_normative_params(
+        contract_type=contract_type,
+        works_pre_tol=works_pre_tol,
+        reference_date=reference_date,
+    )
 
 
 @router.post("/preview")

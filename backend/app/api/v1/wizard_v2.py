@@ -58,6 +58,8 @@ class WizardV2State(BaseModel):
     duration_months: int | None = None
     tol_selections: list[TolSelectionSchema] = []
     works_pre_tol: bool = False
+    pre_tol_threshold_override: float | None = None
+    pre_tol_recognition_override: float | None = None
     cpv_code: str | None = None
     cpv_description: str | None = None
     cpv_selections: list[WizardCpvSelection] = []

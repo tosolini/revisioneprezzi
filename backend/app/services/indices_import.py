@@ -12,6 +12,7 @@ dimensione "serie" dalla colonna con piu' valori distinti.
 
 import csv
 import io
+import logging
 from datetime import date, datetime
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from sqlalchemy.orm import Session
 
 from app.models.index_observation import IndexObservation
 from app.models.index_series import IndexSeries
+
+logger = logging.getLogger(__name__)
 
 CONFIG_PATH = Path(__file__).resolve().parents[2] / "seeds" / "istat_data_config.yaml"
 
@@ -412,7 +415,7 @@ def import_sdmx_content(
                     market_suffix = f"_{mkt_val}"
 
             series_id = f"ISTAT_{group_upper}_{code}{market_suffix}"
-            # TOL: salva le osservazioni sotto la serie FABABB usata dal calcolo
+            # TOL e Costo Costruzione Pre-TOL: mappa su serie canoniche usate dal calcolo
             if group_key == "tol":
                 try:
                     from app.services.sdmx_backfill import TOL_ISTAT_TO_FABABB
@@ -420,9 +423,17 @@ def import_sdmx_content(
                     override = TOL_ISTAT_TO_FABABB.get(code)
                     if override:
                         series_id = override
-                except Exception:
-                    # mapping TOL non disponibile: mantieni series_id originale
-                    pass
+                except ImportError as exc:
+                    logger.warning("Mapping TOL non disponibile: %s", exc)
+            elif group_key in ("construction_cost_buildings", "construction_cost_tunnel"):
+                try:
+                    from app.services.sdmx_backfill import PRE_TOL_CC_ISTAT_TO_SERIES
+
+                    override = PRE_TOL_CC_ISTAT_TO_SERIES.get(code)
+                    if override:
+                        series_id = override
+                except ImportError as exc:
+                    logger.warning("Mapping Pre-TOL CC non disponibile: %s", exc)
             ref_period = _parse_period(period_str, row_freq)
 
             try:

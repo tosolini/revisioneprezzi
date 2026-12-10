@@ -224,6 +224,144 @@ def test_report_v2_pre_tol_composite_classification(client):
     assert "Costo costruzione tronco stradale test" in by_code[sid2]["description"]
 
 
+def test_calculate_works_pre_tol_regimes(client):
+    from datetime import date
+    from app.models.index_observation import IndexObservation
+
+    db = SessionLocal()
+    sid = f"PRETOL_CAP_{uuid.uuid4().hex[:5]}"
+    db.add(
+        IndexSeries(
+            id=sid,
+            name="Costo costruzione capannone industriale",
+            source="ISTAT",
+            classification_ref="works",
+            frequency="monthly",
+            normative_category="works",
+        )
+    )
+    db.add_all(
+        [
+            IndexObservation(
+                series_id=sid,
+                ref_period=date(2023, 6, 1),
+                value=100.0,
+                is_definitive=True,
+            ),
+            IndexObservation(
+                series_id=sid,
+                ref_period=date(2024, 5, 1),
+                value=100.0,
+                is_definitive=True,
+            ),
+            IndexObservation(
+                series_id=sid,
+                ref_period=date(2025, 2, 1),
+                value=100.0,
+                is_definitive=True,
+            ),
+            IndexObservation(
+                series_id=sid,
+                ref_period=date(2026, 1, 1),
+                value=110.0,
+                is_definitive=True,
+            ),
+        ]
+    )
+    db.commit()
+    db.close()
+
+    # 1. Dal 01/07/2023 al 30/12/2024 -> 5% soglia, 80% riconoscimento
+    resp_orig = client.post(
+        "/api/v1/calculation/v2/calculate",
+        json={
+            "contract_type": "works",
+            "amount": 100000.0,
+            "base_period": "2024-05-01",
+            "comparison_period": "2026-01-01",
+            "indices_config": {"type": "single", "single_series_id": sid},
+            "works_pre_tol": True,
+            "reference_date": "2024-05-01",
+        },
+    )
+    assert resp_orig.status_code == 200
+    body_orig = resp_orig.json()
+    assert body_orig["threshold_percent"] == 5.0
+    assert body_orig["recognition_percent"] == 80.0
+    assert body_orig["normative_regime"] == "works_pre_tol_originario"
+    assert body_orig["art60_applicable"] is True
+    assert body_orig["revision_amount"] == 4000.0
+
+    # 2. Dal 31/12/2024 al 26/04/2026 -> 3% soglia, 90% riconoscimento
+    resp_corr = client.post(
+        "/api/v1/calculation/v2/calculate",
+        json={
+            "contract_type": "works",
+            "amount": 100000.0,
+            "base_period": "2025-02-01",
+            "comparison_period": "2026-01-01",
+            "indices_config": {"type": "single", "single_series_id": sid},
+            "works_pre_tol": True,
+            "reference_date": "2025-02-01",
+        },
+    )
+    assert resp_corr.status_code == 200
+    body_corr = resp_corr.json()
+    assert body_corr["threshold_percent"] == 3.0
+    assert body_corr["recognition_percent"] == 90.0
+    assert body_corr["normative_regime"] == "works_pre_tol_post_correttivo"
+    assert body_corr["art60_applicable"] is True
+    assert body_corr["revision_amount"] == 6300.0
+
+    # 3. Fino al 30/06/2023 (D.Lgs. 50/2016) -> art60_applicable False, override 0% / 90%
+    resp_50 = client.post(
+        "/api/v1/calculation/v2/calculate",
+        json={
+            "contract_type": "works",
+            "amount": 100000.0,
+            "base_period": "2023-06-01",
+            "comparison_period": "2026-01-01",
+            "indices_config": {"type": "single", "single_series_id": sid},
+            "works_pre_tol": True,
+            "reference_date": "2023-06-01",
+            "threshold_percent_override": 0.0,
+            "recognition_rate_percent_override": 90.0,
+        },
+    )
+    assert resp_50.status_code == 200
+    body_50 = resp_50.json()
+    assert body_50["threshold_percent"] == 0.0
+    assert body_50["recognition_percent"] == 90.0
+    assert body_50["normative_regime"] == "works_dlgs_50_2016"
+    assert body_50["art60_applicable"] is False
+    assert body_50["revision_amount"] == 9000.0
+
+    # 4. Report V2 riflette 5% / 80% per pratica pre-TOL aggiudicata nel 2024-05-01
+    cid = _make_case(client, title="Lavori pre-TOL 2024")
+    wiz_put = client.put(
+        f"/api/v1/cases/{cid}/wizard-v2",
+        json={
+            "current_step": 5,
+            "contract_type": "works",
+            "works_pre_tol": True,
+            "base_period": "2024-05-01",
+            "comparison_period": "2026-01-01",
+            "amount": 100000.0,
+            "indices_config": {"type": "single", "single_series_id": sid},
+            "result": body_orig,
+        },
+    )
+    assert wiz_put.status_code == 200
+    rep = client.get(f"/api/v1/report/v2/cases/{cid}")
+    assert rep.status_code == 200
+    norm_sec = next(
+        s for s in rep.json()["sections"] if s["title"] == "Parametri Normativi"
+    )["data"]
+    assert norm_sec["threshold_percent"] == 5.0
+    assert norm_sec["recognition_rate_percent"] == 80.0
+    assert norm_sec["regime"] == "works_pre_tol_originario"
+
+
 def test_classify_endpoint(client):
     resp = client.post(
         "/api/v1/classify", json={"cpv_primary": "90910000-9", "contract_type": "service"}

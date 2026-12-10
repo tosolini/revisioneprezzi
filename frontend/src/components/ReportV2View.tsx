@@ -1,5 +1,6 @@
 import React from 'react';
 import { RichNotes } from './NotesEditor';
+import CalculationResultSection from './CalculationResultSection';
 import {
   formatItCurrency,
   formatItNumber,
@@ -40,17 +41,16 @@ export interface ReportData {
   generated_at: string;
 }
 
-interface ReportV2ViewProps {
-  reportData: ReportData;
+export interface ActiveCycleLabel {
+  sequenceNo: number;
+  comparisonPeriod: string;
+  statusLabel: string;
 }
 
-interface CalcStepLike {
-  step?: number
-  description?: string
-  formula?: string
-  calculation?: string
-  result?: string
-  details?: Record<string, unknown>
+interface ReportV2ViewProps {
+  reportData: ReportData;
+  activeCycleLabel?: ActiveCycleLabel | null;
+  cyclesSlot?: React.ReactNode;
 }
 
 const formatMonthYear = (v: unknown): string | null => {
@@ -61,52 +61,6 @@ const formatMonthYear = (v: unknown): string | null => {
   if (Number.isNaN(d.getTime())) return null;
   return `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 };
-
-const fmtDetailValue = (v: unknown): string => {
-  if (v == null) return '—'
-  if (typeof v === 'number') return formatItNumber(v)
-  if (typeof v === 'string') return normalizeLegacyItNumbers(v)
-  if (typeof v === 'boolean') return String(v)
-  return JSON.stringify(v)
-}
-
-const renderCalcStepExtras = (step: CalcStepLike): React.ReactNode => {
-  const details = step.details ?? {}
-  const lines: string[] = []
-  if (step.step === 0) {
-    for (const key of ['tipo_contratto', 'soglia_attivazione', 'coefficiente_riconoscimento', 'riferimento']) {
-      if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
-    }
-  }
-  if (step.step === 1) {
-    for (const key of ['serie', 'periodo_base', 'valore_base', 'periodo_confronto', 'valore_confronto']) {
-      if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
-    }
-    for (const key of ['used_base_period', 'used_comparison_period']) {
-      if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
-    }
-    if (!Array.isArray(details['component_details']) && details['componenti'] && typeof details['componenti'] === 'object') {
-      const comps = Object.entries(details['componenti'] as Record<string, unknown>)
-        .map(([sid, w]) => `${sid} (${fmtDetailValue(w)}%)`)
-        .join(', ')
-      if (comps) lines.push(`componenti: ${comps}`)
-    }
-  }
-  const calc = typeof details['calculation'] === 'string' && details['calculation']
-    ? details['calculation'] as string
-    : (typeof step.calculation === 'string' ? step.calculation : null)
-  if (lines.length === 0 && !calc) return null
-  return (
-    <div style={{ marginTop: 6, fontSize: 11, display: 'flex', flexDirection: 'column', gap: 2 }}>
-      {lines.map((line, i) => (
-        <div key={i} style={{ fontFamily: 'monospace', color: 'var(--color-text-secondary)' }}>{line}</div>
-      ))}
-      {calc && (
-        <div style={{ fontFamily: 'monospace', color: 'var(--color-text-primary)' }}>{normalizeLegacyItNumbers(calc)}</div>
-      )}
-    </div>
-  )
-}
 
 const sectionStyle: React.CSSProperties = {
   background: 'var(--color-bg-card)',
@@ -158,7 +112,7 @@ const badgeStyle = (color: string): React.CSSProperties => ({
   color: color === 'blue' ? 'var(--color-text-info)' : color === 'purple' ? 'var(--color-text-info)' : color === 'green' ? 'var(--color-text-success)' : color === 'red' ? 'var(--color-text-error)' : 'var(--color-text-secondary)',
 });
 
-const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData }) => {
+const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabel, cyclesSlot }) => {
   const getSectionByTitle = (title: string): ReportSection | undefined => {
     return reportData.sections.find(s => s.title === title);
   };
@@ -471,7 +425,7 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData }) => {
 
           {data.execution_start_date && (
             <div>
-              <p style={labelStyle}>Data avvio esecuzione</p>
+              <p style={labelStyle}>Data emissione SAL</p>
               <p style={{ margin: 0 }}>
                 {new Date(data.execution_start_date).toLocaleDateString('it-IT')}
               </p>
@@ -683,6 +637,11 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData }) => {
             <p style={{ fontSize: 13, margin: 0 }}>{data.reference || 'N/A'}</p>
           </div>
         </div>
+        {data.art60_applicable === false && (
+          <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--color-bg-warning, #fffbeb)', border: '1px solid var(--color-border-warning, #f59e0b)', color: 'var(--color-text-warning, #92400e)', fontSize: 12, lineHeight: 1.45 }}>
+            <strong>Avviso normativo (D.Lgs. 50/2016):</strong> per procedure fino al 30/06/2023 non si applica l’art. 60 del D.Lgs. 36/2023; la revisione segue i prezzari regionali aggiornati (disciplina speciale prorogata per il 2026 dalla L. 199/2025, art. 1, c. 490) o la clausola contrattuale ex art. 106.
+          </div>
+        )}
       </div>
     );
   };
@@ -691,219 +650,47 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData }) => {
     const section = getSectionByTitle('Risultato Calcolo');
     if (!section) return null;
 
-    const data = section.data;
-
-    if (!data.variation_percent && data.variation_percent !== 0) {
-      return (
-        <div style={sectionStyle}>
-          <div style={headerRowStyle}>
-            <svg style={iconStyle} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 0v6m0-6L9 13" />
-            </svg>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{section.title}</h3>
-          </div>
-          <hr style={hrStyle} />
-          
-          <div style={{ background: 'var(--color-bg-info)', border: '1px solid #bfdbfe', borderRadius: 8, padding: 16 }}>
-            <p style={{ color: 'var(--color-text-info)', margin: 0, fontSize: 14 }}>
-              Calcolo non ancora eseguito. Completare i passaggi precedenti per visualizzare il risultato.
-            </p>
-          </div>
-        </div>
-      );
-    }
-
     return (
-      <div style={sectionStyle}>
-        <div style={headerRowStyle}>
-          <svg style={iconStyle} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 0v6m0-6L9 13" />
-          </svg>
-          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{section.title}</h3>
-        </div>
-        <hr style={hrStyle} />
-
-        {data.base_link_applied && (
-          <div style={{
-            marginBottom: 20,
-            padding: '10px 14px',
-            backgroundColor: '#eff6ff',
-            border: '1px solid #bfdbfe',
-            borderRadius: 6,
-            fontSize: 13,
-            color: '#1e40af'
-          }}>
-            <strong>Raccordo Basi ISTAT:</strong> {
-              typeof data.base_link_details === 'object' && data.base_link_details?.note
-                ? normalizeLegacyItNumbers(String(data.base_link_details.note))
-                : Array.isArray(data.base_link_details)
-                ? data.base_link_details.map((item: unknown) => normalizeLegacyItNumbers(String(item))).join('; ')
-                : 'Il calcolo attraversa il cambio di base ISTAT (Base 2015 -> Base 2025). È stato applicato il coefficiente di raccordo ufficiale ex Reg. UE 2025/1182.'
-            }
-          </div>
-        )}
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 2fr', gap: 24, marginBottom: 24 }}>
-          <div>
-            <p style={labelStyle}>Variazione</p>
-            <p style={{
-              fontSize: 36, fontWeight: 700, margin: 0,
-              color: data.variation_percent >= 0 ? 'var(--color-text-revision-down)' : 'var(--color-text-revision-up)',
-            }}>
-              {formatItPercent(data.variation_percent, { decimals: 2, signed: true })}
-            </p>
-          </div>
-
-          <div>
-            <p style={{ ...labelStyle, marginBottom: 8 }}>Soglia</p>
-            <div style={{ display: 'flex', alignItems: 'center' }}>
-              {data.threshold_exceeded ? (
-                <svg style={{ width: 32, height: 32, color: 'var(--color-text-revision-down)' }} fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                </svg>
-              ) : (
-                <svg style={{ width: 32, height: 32, color: 'var(--color-text-revision-up)' }} fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                </svg>
-              )}
-              <span style={{ marginLeft: 8 }}>{data.threshold_exceeded ? 'Superata' : 'Non Superata'}</span>
-            </div>
-          </div>
-
-          <div>
-            <p style={labelStyle}>Importo Revisionale</p>
-            <p style={{
-              fontSize: 40, fontWeight: 700, margin: 0,
-              color: data.revision_amount > 0 ? 'var(--color-text-revision-down)' : data.revision_amount < 0 ? 'var(--color-text-revision-up)' : 'var(--color-text-muted)',
-            }}>
-              {formatItCurrency(data.revision_amount || 0, { signed: true })}
-            </p>
-            {data.revision_type && (
-              <span style={badgeStyle(data.revision_type === 'aumento' ? 'green' : 'red')}>
-                {data.revision_type === 'aumento' ? 'AUMENTO' : 'DECURTAZIONE'}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {data.formula_steps && data.formula_steps.length > 0 && (
-          <div style={{ marginTop: 24 }}>
-            <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 12 }}>
-              Dettaglio Calcolo Passo-Passo
-            </p>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, border: '1px solid #e5e7eb' }}>
-                <thead>
-                  <tr style={{ background: 'var(--color-bg-offset)' }}>
-                    <th style={{ ...thStyle, width: 60 }}>Step</th>
-                    <th style={thStyle}>Descrizione</th>
-                    <th style={thStyle}>Formula</th>
-                    <th style={thStyle}>Risultato</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.formula_steps.map((step: any, idx: number) => (
-                    <tr key={idx} style={{ borderBottom: '1px solid #e5e7eb' }}>
-                      <td style={{ ...tdStyle, textAlign: 'center', fontWeight: 700 }}>{step.step}</td>
-                      <td style={tdStyle}>
-                        {step.description}
-                        {renderCalcStepExtras(step)}
-                        {Array.isArray(step.details?.component_details) && (
-                          <div style={{ marginTop: 8, fontSize: 11 }}>
-                            {step.details.component_details.map((c: ComponentRow, j: number) => (
-                              <div key={j} style={{ display: 'flex', gap: 12, padding: '2px 0', fontFamily: 'monospace' }}>
-                                <span style={{ minWidth: 190 }}>{c.series_id}</span>
-                                <span>{formatItPercent(c.weight, { maxDecimals: 2 })}</span>
-                                <span>I0 {formatItNumber(c.base_value)}{c.base_exact === false && c.used_base_period ? ` (usato ${c.used_base_period})` : ''}</span>
-                                <span>It {formatItNumber(c.comparison_value)}{c.comparison_exact === false && c.used_comparison_period ? ` (usato ${c.used_comparison_period})` : ''}</span>
-                                <span>Vi {formatItPercent(c.variation_percent, { maxDecimals: 4 })}</span>
-                                <span>→ {formatItPercent(c.contribution_percent, { maxDecimals: 4 })}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ ...tdStyle, fontFamily: 'monospace', fontSize: 12 }}>
-                        {typeof step.details?.formula === 'string' && step.details.formula
-                          ? step.details.formula
-                          : (step.formula || '—')}
-                      </td>
-                      <td style={{ ...tdStyle, fontFamily: 'monospace', fontSize: 12 }}>
-                        {typeof step.result === 'string' ? normalizeLegacyItNumbers(step.result) : step.result}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {(data.excess_percent != null || data.recognition_percent != null) && (
-          <div style={{ marginTop: 16, display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-            {data.excess_percent != null && (
-              <div>
-                <p style={labelStyle}>Quota eccedente</p>
-                <p style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>
-                  {formatItPercent(data.excess_percent, { decimals: 4 })}
-                </p>
-              </div>
-            )}
-            {data.recognition_percent != null && (
-              <div>
-                <p style={labelStyle}>Coefficiente riconoscimento</p>
-                <p style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>
-                  {formatItPercent(data.recognition_percent, { decimals: 2 })}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {Array.isArray(data.components) && data.components.length > 0 && (
-          <div style={{ marginTop: 24 }}>
-            <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 12 }}>
-              Dettaglio per componente (Art. 13 multi-oggetto)
-            </p>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, border: '1px solid #e5e7eb' }}>
-                <thead>
-                  <tr style={{ background: 'var(--color-bg-offset)' }}>
-                    <th style={thStyle}>Descrizione</th>
-                    <th style={{ ...thStyle, textAlign: 'right' }}>Variazione %</th>
-                    <th style={{ ...thStyle, textAlign: 'right' }}>Importo €</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.components.map((comp: any, idx: number) => (
-                    <tr key={idx} style={{ borderBottom: '1px solid #e5e7eb' }}>
-                      <td style={tdStyle}>{comp.description || `Componente ${idx + 1}`}</td>
-                      <td style={{ ...tdStyle, textAlign: 'right', fontFamily: 'monospace' }}>
-                        {comp.variation_percent != null ? formatItPercent(comp.variation_percent, { decimals: 4, signed: true }) : '—'}
-                      </td>
-                      <td style={{ ...tdStyle, textAlign: 'right', fontFamily: 'monospace', fontWeight: 600 }}>
-                        {comp.revision_amount != null ? formatItCurrency(comp.revision_amount) : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+      <div id="report-calculation-section">
+        <CalculationResultSection title={section.title} data={section.data} />
       </div>
     );
   };
 
   return (
     <div style={{ maxWidth: 1152, margin: '0 auto' }}>
-      <h2 style={{ fontSize: 28, fontWeight: 700, marginBottom: 24 }}>Report Revisione Prezzi</h2>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 24 }}>
+        <h2 style={{ fontSize: 28, fontWeight: 700, margin: 0 }}>Report Revisione Prezzi</h2>
+        {activeCycleLabel && (
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '5px 12px',
+              borderRadius: 999,
+              fontSize: 12.5,
+              fontWeight: 600,
+              background: 'var(--color-bg-info)',
+              color: 'var(--color-text-info)',
+              border: '1px solid var(--color-border-light)',
+            }}
+          >
+            Ciclo #{activeCycleLabel.sequenceNo} · {activeCycleLabel.comparisonPeriod} · {activeCycleLabel.statusLabel}
+          </span>
+        )}
+      </div>
       
       {renderContractData()}
       {renderClassification()}
       {renderAmountsAndDates()}
       {renderIndices()}
       {renderNormativeParams()}
+      {cyclesSlot && (
+        <div className="no-print" style={{ marginBottom: 16 }}>
+          {cyclesSlot}
+        </div>
+      )}
       {renderCalculation()}
 
       <div style={{ marginTop: 24, textAlign: 'right' }}>

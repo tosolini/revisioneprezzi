@@ -9,7 +9,7 @@ import CpvSearchModal from '../components/CpvSearchModal'
 import { SavedQueryModal } from '../components/SavedQueryModal'
 import type { SavedQueryRef } from '../components/SavedQueryModal'
 import WizardTimeline from '../components/WizardTimeline'
-import { asNullableString, asNumber, isRecord } from '../components/utils'
+import { asNullableString, asNumber, cycleStatusLabel, isRecord } from '../components/utils'
 import { printArea } from '../utils/printReport'
 import { formatItCurrency, formatItPercent } from '../utils/formatters'
 
@@ -140,6 +140,8 @@ interface WizardData {
   duration_months: number | null
   tol_selections?: TolSelection[]
   works_pre_tol?: boolean
+  pre_tol_threshold_override?: number | null
+  pre_tol_recognition_override?: number | null
   cpv_selections: CpvSelection[]
   ateco_selections: AtecoSelection[]
   cpv_code?: string
@@ -1007,6 +1009,56 @@ function DateField({
   )
 }
 
+function resolveWorksPreTolRegime(basePeriod: string | undefined | null): {
+  regime: 'unknown' | 'dlgs_50_2016' | 'dlgs_36_originario' | 'post_correttivo_209'
+  art60Applicable: boolean
+  defaultThreshold: number
+  defaultRecognition: number
+  label: string
+  detail: string
+} {
+  const raw = (basePeriod || '').trim()
+  if (!raw || raw.length < 7) {
+    return {
+      regime: 'unknown',
+      art60Applicable: true,
+      defaultThreshold: 3,
+      defaultRecognition: 90,
+      label: 'Data di aggiudicazione non ancora impostata',
+      detail: 'Imposta il periodo base (mese di aggiudicazione) allo Step 3 per determinare soglia e percentuale riconosciuta.',
+    }
+  }
+  const iso = raw.length >= 10 ? raw.slice(0, 10) : `${raw.slice(0, 7)}-01`
+  if (iso < '2023-07-01') {
+    return {
+      regime: 'dlgs_50_2016',
+      art60Applicable: false,
+      defaultThreshold: 0,
+      defaultRecognition: 80,
+      label: 'Fino al 30/06/2023 — D.Lgs. 50/2016 (art. 60 D.Lgs. 36/2023 non applicabile)',
+      detail: 'Si applicano i prezzari regionali aggiornati (disciplina speciale prorogata per il 2026 da L. 199/2025, art. 1, c. 490: 80% o 90% in base alla data offerta) o clausola ex art. 106. Puoi personalizzare soglia e riconoscimento.',
+    }
+  }
+  if (iso < '2024-12-31') {
+    return {
+      regime: 'dlgs_36_originario',
+      art60Applicable: true,
+      defaultThreshold: 5,
+      defaultRecognition: 80,
+      label: 'Dal 01/07/2023 al 30/12/2024 — D.Lgs. 36/2023 testo originario',
+      detail: 'Franchigia (soglia): 5% — Riconoscimento: 80% dell’eccedenza.',
+    }
+  }
+  return {
+    regime: 'post_correttivo_209',
+    art60Applicable: true,
+    defaultThreshold: 3,
+    defaultRecognition: 90,
+    label: 'Dal 31/12/2024 al 26/04/2026 — Post Correttivo D.Lgs. 209/2024 (pre-TOL)',
+    detail: 'Franchigia (soglia): 3% — Riconoscimento: 90% dell’eccedenza.',
+  }
+}
+
 export default function CaseWizardV2() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -1042,6 +1094,7 @@ export default function CaseWizardV2() {
   const [cycles, setCycles] = useState<RevisionCycleItem[]>([])
   const [selectedCycleId, setSelectedCycleId] = useState<string>('')
   const [cycleAmount, setCycleAmount] = useState<number>(0)
+  const [cycleReportLoading, setCycleReportLoading] = useState(false)
   const [pdfState, setPdfState] = useState<{ status: 'idle' | 'loading' | 'error'; message?: string }>({ status: 'idle' })
   const [mappings, setMappings] = useState<Record<string, CpvMapping>>({})
   const [mappingLoading, setMappingLoading] = useState(false)
@@ -1132,6 +1185,8 @@ export default function CaseWizardV2() {
               }))
             : [],
           works_pre_tol: s['works_pre_tol'] === true,
+          pre_tol_threshold_override: asNumber(s['pre_tol_threshold_override']),
+          pre_tol_recognition_override: asNumber(s['pre_tol_recognition_override']),
           cpv_selections: cpvSelections,
           ateco_selections: atecoSelections,
           cpv_code: cpvSelections[0]?.cpv_code || '',
@@ -1202,6 +1257,8 @@ export default function CaseWizardV2() {
           duration_months: d.duration_months,
           tol_selections: d.tol_selections || [],
           works_pre_tol: !!d.works_pre_tol,
+          pre_tol_threshold_override: d.pre_tol_threshold_override ?? null,
+          pre_tol_recognition_override: d.pre_tol_recognition_override ?? null,
           cpv_code: primary?.cpv_code || d.cpv_code || null,
           cpv_description: primary?.description || d.cpv_description || null,
           cpv_selections: d.cpv_selections,
@@ -1950,6 +2007,7 @@ export default function CaseWizardV2() {
         }
         const normalizedConfig = buildPreTolIndicesConfig(preTolEntries)!
         calcIndicesConfig = normalizedConfig
+        const preTolRegime = resolveWorksPreTolRegime(data.base_period)
         response = await fetch('/api/v1/calculation/v2/calculate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1959,6 +2017,14 @@ export default function CaseWizardV2() {
             base_period: data.base_period,
             comparison_period: data.comparison_period,
             indices_config: normalizedConfig,
+            works_pre_tol: true,
+            reference_date: data.base_period || null,
+            threshold_percent_override: preTolRegime.regime === 'dlgs_50_2016'
+              ? (data.pre_tol_threshold_override ?? preTolRegime.defaultThreshold)
+              : null,
+            recognition_rate_percent_override: preTolRegime.regime === 'dlgs_50_2016'
+              ? (data.pre_tol_recognition_override ?? preTolRegime.defaultRecognition)
+              : null,
           }),
         })
       } else if (data.contract_type === 'works' && data.tol_selections && data.tol_selections.length > 0) {
@@ -2077,6 +2143,8 @@ export default function CaseWizardV2() {
             duration_months: data.duration_months,
             tol_selections: data.tol_selections || [],
             works_pre_tol: !!data.works_pre_tol,
+            pre_tol_threshold_override: data.pre_tol_threshold_override ?? null,
+            pre_tol_recognition_override: data.pre_tol_recognition_override ?? null,
             cpv_code: data.cpv_selections[0]?.cpv_code || null,
             cpv_description: data.cpv_selections[0]?.description || null,
             cpv_selections: data.cpv_selections,
@@ -3583,7 +3651,7 @@ export default function CaseWizardV2() {
                 </div>
                 <div>
                   <label htmlFor="execution-start-date" style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
-                    Data avvio esecuzione
+                    Data emissione SAL
                   </label>
                   <DateField
                     id="execution-start-date"
@@ -3651,6 +3719,74 @@ export default function CaseWizardV2() {
                     Selezionato: <strong style={{ color: 'var(--color-text-primary)', fontFamily: 'ui-monospace, monospace' }}>{data.base_period.slice(0, 7)}</strong>
                   </p>
                 )}
+                {data.contract_type === 'works' && data.works_pre_tol && (() => {
+                  const reg = resolveWorksPreTolRegime(data.base_period)
+                  const isWarn = reg.regime === 'dlgs_50_2016'
+                  return (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        background: isWarn ? 'var(--color-bg-warning, #fffbeb)' : 'var(--color-bg-info)',
+                        border: `1px solid ${isWarn ? 'var(--color-border-warning, #f59e0b)' : 'var(--color-border-info)'}`,
+                        color: isWarn ? 'var(--color-text-warning, #92400e)' : 'var(--color-text-info)',
+                        fontSize: 12,
+                        lineHeight: 1.45,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div>
+                        <strong>Regime Lavori Pre-TOL (da data aggiudicazione):</strong> {reg.label}
+                        <div style={{ marginTop: 2 }}>{reg.detail}</div>
+                      </div>
+                      {isWarn && (
+                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', paddingTop: 4 }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
+                            Soglia (%):
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step={0.5}
+                              value={data.pre_tol_threshold_override ?? reg.defaultThreshold}
+                              onChange={e => setDataField('pre_tol_threshold_override', e.target.value === '' ? null : Number(e.target.value))}
+                              style={{ width: 70, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', fontSize: 12 }}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
+                            Riconoscimento (%):
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={data.pre_tol_recognition_override ?? reg.defaultRecognition}
+                              onChange={e => setDataField('pre_tol_recognition_override', e.target.value === '' ? null : Number(e.target.value))}
+                              style={{ width: 70, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', fontSize: 12 }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setDataField('pre_tol_recognition_override', 80)}
+                            style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', color: 'var(--color-text-primary)', fontSize: 11, cursor: 'pointer' }}
+                          >
+                            80%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDataField('pre_tol_recognition_override', 90)}
+                            style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', color: 'var(--color-text-primary)', fontSize: 11, cursor: 'pointer' }}
+                          >
+                            90%
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
 
               <div>
@@ -3815,6 +3951,27 @@ export default function CaseWizardV2() {
 
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {data.works_pre_tol && (() => {
+                    const reg = resolveWorksPreTolRegime(data.base_period)
+                    const isWarn = reg.regime === 'dlgs_50_2016'
+                    const thr = isWarn ? (data.pre_tol_threshold_override ?? reg.defaultThreshold) : reg.defaultThreshold
+                    const rec = isWarn ? (data.pre_tol_recognition_override ?? reg.defaultRecognition) : reg.defaultRecognition
+                    return (
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: isWarn ? 'var(--color-bg-warning, #fffbeb)' : 'var(--color-bg-info)',
+                          border: `1px solid ${isWarn ? 'var(--color-border-warning, #f59e0b)' : 'var(--color-border-info)'}`,
+                          color: isWarn ? 'var(--color-text-warning, #92400e)' : 'var(--color-text-info)',
+                          fontSize: 12,
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        <strong>Parametri Lavori Pre-TOL ({reg.label}):</strong> Soglia <strong>{thr}%</strong>, Riconoscimento <strong>{rec}%</strong>. {isWarn ? 'Art. 60 D.Lgs. 36/2023 non applicabile (D.Lgs. 50/2016 / prezzari regionali / L. 199/2025).' : ''}
+                      </div>
+                    )
+                  })()}
                   {hasNonConstruction && (
                     <div
                       style={{
@@ -4160,56 +4317,81 @@ export default function CaseWizardV2() {
           </div>
         )
 
-      case 5:
+      case 5: {
+        const activeCycle = cycles.find(c => c.id === selectedCycleId) || null
+        const activeCycleLabel = activeCycle
+          ? {
+              sequenceNo: activeCycle.sequence_no,
+              comparisonPeriod: activeCycle.comparison_period?.slice(0, 7) || '—',
+              statusLabel: cycleStatusLabel(activeCycle.status),
+            }
+          : null
+        const cyclesPanelNode = id && planData && cycles.length > 0 ? (
+          <RevisionCyclesPanel
+            caseId={id}
+            planData={planData}
+            cycles={cycles}
+            selectedCycleId={selectedCycleId}
+            onSelectCycle={async c => {
+              setSelectedCycleId(c.id)
+              setCycleAmount(c.amount != null && c.amount > 0 ? c.amount : (cycleAmount || data.amount || 0))
+              setCycleReportLoading(true)
+              try {
+                const rr = await fetch(`/api/v1/report/v2/cases/${id}?cycle=${c.id}`)
+                if (rr.ok) setReportData(await rr.json())
+              } catch { /* ignore */ } finally {
+                setCycleReportLoading(false)
+              }
+            }}
+            cycleAmount={cycleAmount}
+            onChangeCycleAmount={setCycleAmount}
+            onCyclesUpdated={loadCycles}
+            onReportUpdated={setReportData}
+            onError={setError}
+            thresholdPercent={
+              (reportData?.sections?.find((s: any) => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
+            }
+            reportData={reportData}
+            reportLoading={cycleReportLoading}
+            onScrollToReport={() => {
+              const target = document.getElementById('report-calculation-section') || printRef.current
+              target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }}
+          />
+        ) : null
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {id && planData && cycles.length > 0 && (
-              <RevisionCyclesPanel
-                caseId={id}
-                planData={planData}
-                cycles={cycles}
-                selectedCycleId={selectedCycleId}
-                onSelectCycle={async c => {
-                  setSelectedCycleId(c.id)
-                  setCycleAmount(c.amount != null && c.amount > 0 ? c.amount : (cycleAmount || data.amount || 0))
-                  try {
-                    const rr = await fetch(`/api/v1/report/v2/cases/${id}?cycle=${c.id}`)
-                    if (rr.ok) setReportData(await rr.json())
-                  } catch { /* ignore */ }
-                }}
-                cycleAmount={cycleAmount}
-                onChangeCycleAmount={setCycleAmount}
-                onCyclesUpdated={loadCycles}
-                onReportUpdated={setReportData}
-                onError={setError}
-                thresholdPercent={
-                  (reportData?.sections?.find((s: any) => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
-                }
-              />
-            )}
             {reportData ? (
               <div id="print-area-v2" ref={printRef}>
-                <ReportV2View reportData={reportData} />
+                <ReportV2View
+                  reportData={reportData}
+                  activeCycleLabel={activeCycleLabel}
+                  cyclesSlot={cyclesPanelNode}
+                />
               </div>
             ) : (
-              <div style={{ textAlign: 'center', padding: '48px 0' }}>
-                <div
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 999,
-                    border: '3px solid var(--color-border)',
-                    borderTopColor: 'var(--color-primary)',
-                    margin: '0 auto 12px',
-                    animation: 'spin 0.8s linear infinite',
-                  }}
-                  aria-hidden
-                />
-                <p style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>Caricamento report...</p>
-              </div>
+              <>
+                <div style={{ textAlign: 'center', padding: '48px 0' }}>
+                  <div
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 999,
+                      border: '3px solid var(--color-border)',
+                      borderTopColor: 'var(--color-primary)',
+                      margin: '0 auto 12px',
+                      animation: 'spin 0.8s linear infinite',
+                    }}
+                    aria-hidden
+                  />
+                  <p style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>Caricamento report...</p>
+                </div>
+                {cyclesPanelNode}
+              </>
             )}
           </div>
         )
+      }
 
       default:
         return <div>Step non implementato</div>

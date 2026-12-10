@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { cycleStatusLabel } from './utils'
 import { formatItCurrency, formatItPercent } from '../utils/formatters'
 import CycleVariationChart from './CycleVariationChart'
+import CalculationResultSection from './CalculationResultSection'
 
 export interface PlanReadinessItem {
   series_id: string
@@ -48,6 +49,9 @@ interface RevisionCyclesPanelProps {
   onError: (message: string) => void
   showRecalculateAll?: boolean
   thresholdPercent?: number | null
+  reportData?: any
+  reportLoading?: boolean
+  onScrollToReport?: () => void
 }
 
 type CycleFilter = 'all' | 'past' | 'future'
@@ -129,6 +133,9 @@ export default function RevisionCyclesPanel({
   onError,
   showRecalculateAll = true,
   thresholdPercent,
+  reportData,
+  reportLoading = false,
+  onScrollToReport,
 }: RevisionCyclesPanelProps) {
   const [filter, setFilter] = useState<CycleFilter>('all')
   const [viewMode, setViewMode] = useState<'table' | 'chart'>('table')
@@ -141,6 +148,21 @@ export default function RevisionCyclesPanel({
   const [recalcResult, setRecalcResult] = useState<{ calculated: number; waiting: number; skipped: number } | null>(null)
   const [refreshingData, setRefreshingData] = useState(false)
   const [refreshMsg, setRefreshMsg] = useState<{ status: 'done' | 'error'; text: string } | null>(null)
+  const [resultModalCycleId, setResultModalCycleId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!resultModalCycleId) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setResultModalCycleId(null)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [resultModalCycleId])
+
+  const openCycleResultModal = (cycle: RevisionCycleItem) => {
+    setResultModalCycleId(cycle.id)
+    void onSelectCycle(cycle)
+  }
 
   const sdmxRefreshInfo = useMemo(() => {
     const readiness = planData.readiness || []
@@ -645,7 +667,7 @@ export default function RevisionCyclesPanel({
                 cycles={cycles}
                 thresholdPercent={thresholdPercent}
                 selectedCycleId={selectedCycleId}
-                onSelectCycle={onSelectCycle}
+                onSelectCycle={openCycleResultModal}
               />
             ) : (
               <div
@@ -684,7 +706,7 @@ export default function RevisionCyclesPanel({
                 return (
                   <tr
                     key={c.id}
-                    onClick={() => void onSelectCycle(c)}
+                    onClick={() => openCycleResultModal(c)}
                     style={{
                       borderTop: '1px solid var(--color-border-light)',
                       cursor: 'pointer',
@@ -714,8 +736,9 @@ export default function RevisionCyclesPanel({
                         type="button"
                         onClick={e => {
                           e.stopPropagation()
-                          void onSelectCycle(c)
+                          openCycleResultModal(c)
                         }}
+                        title={isSelected ? 'Mostra Risultato Calcolo del ciclo attivo' : 'Apri Risultato Calcolo del ciclo'}
                         style={{
                           padding: '3px 8px',
                           borderRadius: 6,
@@ -834,6 +857,173 @@ export default function RevisionCyclesPanel({
           </div>
         </div>
       )}
+
+      {resultModalCycleId && (() => {
+        const modalCycle = cycles.find(c => c.id === resultModalCycleId)
+        if (!modalCycle) return null
+        const calcSection = Array.isArray(reportData?.sections)
+          ? reportData.sections.find((s: any) => s.title === 'Risultato Calcolo')
+          : null
+
+        return (
+          <div
+            onClick={() => setResultModalCycleId(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.4)',
+              backdropFilter: 'blur(6px)',
+              WebkitBackdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+              zIndex: 1000,
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="cycle-result-modal-title"
+              onClick={e => e.stopPropagation()}
+              style={{
+                background: 'var(--color-bg-card)',
+                borderRadius: 14,
+                width: '100%',
+                maxWidth: 820,
+                maxHeight: '88vh',
+                display: 'flex',
+                flexDirection: 'column',
+                boxShadow: '0 12px 36px rgba(0,0,0,0.22)',
+                border: '1px solid var(--color-border-light)',
+                overflow: 'hidden',
+              }}
+            >
+              {/* Modal Header */}
+              <div
+                style={{
+                  padding: '16px 22px',
+                  borderBottom: '1px solid var(--color-border-lighter)',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <h3 id="cycle-result-modal-title" style={{ margin: 0, fontSize: 17, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                      Risultato Calcolo — Ciclo #{modalCycle.sequence_no}
+                    </h3>
+                    <span style={statusBadgeStyle(modalCycle.status)}>
+                      {cycleStatusLabel(modalCycle.status)}
+                    </span>
+                  </div>
+                  <div style={{ marginTop: 4, fontSize: 12.5, color: 'var(--color-text-muted)', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+                    <span>
+                      Periodo: <strong style={{ color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>{modalCycle.base_period?.slice(0, 7) || '—'} → {modalCycle.comparison_period?.slice(0, 7) || '—'}</strong>
+                    </span>
+                    <span>
+                      Importo periodo: <strong style={{ color: 'var(--color-text-secondary)' }}>{modalCycle.amount != null ? formatItCurrency(modalCycle.amount) : '—'}</strong>
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResultModalCycleId(null)}
+                  aria-label="Chiudi finestra"
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    border: '1px solid var(--color-border-light)',
+                    background: 'var(--color-bg-card)',
+                    color: 'var(--color-text-muted)',
+                    fontSize: 18,
+                    lineHeight: 1,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div style={{ padding: '20px 22px', overflowY: 'auto', flex: 1 }}>
+                {reportLoading ? (
+                  <div aria-busy="true" style={{ textAlign: 'center', padding: '36px 0', color: 'var(--color-text-muted)', fontSize: 13 }}>
+                    Caricamento risultato calcolo...
+                  </div>
+                ) : calcSection ? (
+                  <CalculationResultSection data={calcSection.data} embedded />
+                ) : (
+                  <div style={{ background: 'var(--color-bg-info)', border: '1px solid #bfdbfe', borderRadius: 8, padding: 16 }}>
+                    <p style={{ color: 'var(--color-text-info)', margin: 0, fontSize: 13.5 }}>
+                      Risultato del calcolo non ancora disponibile per questo ciclo.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div
+                style={{
+                  padding: '12px 22px',
+                  borderTop: '1px solid var(--color-border-lighter)',
+                  background: 'var(--color-bg-muted)',
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  alignItems: 'center',
+                  gap: 10,
+                }}
+              >
+                {onScrollToReport && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResultModalCycleId(null)
+                      onScrollToReport()
+                    }}
+                    style={{
+                      padding: '7px 14px',
+                      borderRadius: 8,
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-bg-card)',
+                      color: 'var(--color-text-secondary)',
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Vai al report completo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => setResultModalCycleId(null)}
+                  style={{
+                    padding: '7px 16px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: 'var(--color-primary)',
+                    color: 'var(--color-primary-text)',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Chiudi
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
     </div>
   )
 }
