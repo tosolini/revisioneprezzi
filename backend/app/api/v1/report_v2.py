@@ -4,6 +4,7 @@ Ritorna dati strutturati per sezioni per visualizzazione UI
 """
 
 import json
+import math
 from uuid import UUID
 import uuid as _uuid_mod
 from datetime import date
@@ -228,7 +229,7 @@ def generate_report_v2(
                         wt = float(raw_wt) if raw_wt is not None else 0.0
                     except (TypeError, ValueError):
                         wt = 0.0
-                    if wt != wt or wt in (float("inf"), float("-inf")):
+                    if not math.isfinite(wt):
                         wt = 0.0
                     wt = max(0.0, min(100.0, wt))
                     row = series_map.get(sid)
