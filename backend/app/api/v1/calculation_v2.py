@@ -3,6 +3,7 @@ API endpoint per calcolo revisione prezzi v2 (semplificato)
 Secondo D.lgs 36/2023 Allegato II.2-bis
 """
 
+import logging
 from datetime import date
 from typing import Literal
 
@@ -22,6 +23,7 @@ from app.services.revision_calculation_v2 import (
 )
 
 router = APIRouter(prefix="/calculation/v2", tags=["calculation-v2"])
+logger = logging.getLogger(__name__)
 
 
 # Request/Response Models
@@ -208,8 +210,8 @@ def period_coverage(request: CoverageRequest, db: Session = Depends(get_db)) -> 
                 entry["observation_count"] = cnt
                 entry["earliest_period"] = min_p
                 entry["latest_period"] = max_p
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to enrich period coverage metadata: %s", exc, exc_info=True)
     return {
         "base_period": request.base_period.isoformat(),
         "comparison_period": request.comparison_period.isoformat(),

@@ -12,6 +12,11 @@ import WizardTimeline from '../components/WizardTimeline'
 import { asNullableString, asNumber, isRecord } from '../components/utils'
 import { printArea } from '../utils/printReport'
 import { formatItCurrency, formatItPercent } from '../utils/formatters'
+
+function openIstatCatalog(seriesId: string) {
+  const opened = window.open(`/catalogs/istat?q=${encodeURIComponent(seriesId)}`, '_blank', 'noopener,noreferrer')
+  if (opened) opened.opener = null
+}
 interface TolSelection {
   code: string
   weight: number
@@ -2268,7 +2273,7 @@ export default function CaseWizardV2() {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: cov.saved_query ? 0 : 6, marginLeft: cov.saved_query ? 8 : 0 }}>
             <button
               type="button"
-              onClick={() => seriesId && window.open(`/catalogs/istat?q=${encodeURIComponent(seriesId)}`, '_blank')}
+              onClick={() => seriesId && openIstatCatalog(seriesId)}
               title="Apri la scheda dell'indice nel Catalogo ISTAT per consultare i dati ed accedere a EsploraDati"
               style={{
                 padding: '4px 10px',
@@ -2387,7 +2392,7 @@ export default function CaseWizardV2() {
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: cov.saved_query ? 0 : 6, marginLeft: cov.saved_query ? 8 : 0 }}>
           <button
             type="button"
-            onClick={() => seriesId && window.open(`/catalogs/istat?q=${encodeURIComponent(seriesId)}`, '_blank')}
+            onClick={() => seriesId && openIstatCatalog(seriesId)}
             title="Apri la scheda dell'indice nel Catalogo ISTAT per consultare i dati ed accedere a EsploraDati"
             style={{
               padding: '4px 10px',
@@ -3038,223 +3043,7 @@ export default function CaseWizardV2() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                     <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
                       Codici CPV
-                      {data.contract_type === 'works' && data.works_pre_tol && data.indices_config?.single_series_id && (() => {
-              const sid = data.indices_config.single_series_id
-              const cov = periodCoverage?.[sid]
-              const searchMatch = indexSearch['__works_pre_tol__']?.results.find(r => r.id === sid)
-              const seriesName = cov?.series_name ?? searchMatch?.name ?? null
-              const atecoLabel = cov?.ateco_label ?? searchMatch?.ateco_label ?? null
-              const ecoicopLabel = cov?.ecoicop_label ?? searchMatch?.ecoicop_label ?? null
-              const freq = cov?.frequency ?? searchMatch?.frequency ?? null
-              const reloading = !!sdmxReloading[sid]
-              const reloadMsg = sdmxReloadMsg[sid]
-              const obsCount = cov?.observation_count ?? null
-              const latestPeriod = cov?.latest_period ? cov.latest_period.slice(0, 7) : null
-              const earliestPeriod = cov?.earliest_period ? cov.earliest_period.slice(0, 7) : null
-              const showStandaloneSdmxRow = !!cov && cov.satisfied && !cov.missing
-              return (
-                <div
-                  style={{
-                    padding: 16,
-                    borderRadius: 12,
-                    border: '1.5px solid var(--color-border-light)',
-                    background: 'var(--color-bg-card)',
-                    boxShadow: '0 1px 3px var(--color-shadow)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span
-                        style={{
-                          fontFamily: 'ui-monospace, monospace',
-                          fontSize: 13,
-                          fontWeight: 800,
-                          color: 'var(--color-primary)',
-                          background: 'var(--color-bg-info)',
-                          border: '1px solid var(--color-border-info)',
-                          padding: '3px 8px',
-                          borderRadius: 8,
-                        }}
-                      >
-                        {sid}
-                      </span>
-                      {freq && (
-                        <span
-                          style={{
-                            fontSize: 11,
-                            fontWeight: 600,
-                            color: 'var(--color-text-muted)',
-                            background: 'var(--color-bg-muted)',
-                            border: '1px solid var(--color-border-light)',
-                            padding: '2px 7px',
-                            borderRadius: 999,
-                          }}
-                        >
-                          {freq}
-                        </span>
-                      )}
-                    </div>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-muted)' }}>Peso: 100%</span>
-                  </div>
-
-                  {(seriesName || atecoLabel || ecoicopLabel) && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      {seriesName && (
-                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                          {seriesName}
-                          {atecoLabel && atecoLabel !== seriesName && (
-                            <span style={{ fontWeight: 400, color: 'var(--color-text-muted)' }}> — {atecoLabel}</span>
-                          )}
-                        </div>
-                      )}
-                      {!seriesName && atecoLabel && (
-                        <div style={{ fontSize: 13, color: 'var(--color-text-primary)' }}>{atecoLabel}</div>
-                      )}
-                      {ecoicopLabel && (
-                        <div style={{ fontSize: 12, color: 'var(--color-text-muted)', fontStyle: 'italic' }}>{ecoicopLabel}</div>
-                      )}
-                    </div>
-                  )}
-
-                  {coverageLoading ? (
-                    <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Verifica disponibilità dati e copertura periodi…</div>
-                  ) : cov ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <div style={{ fontSize: 12.5, color: 'var(--color-text-secondary)', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-                        {obsCount != null && obsCount > 0 ? (
-                          <span>
-                            Dati in archivio: <strong>{obsCount}</strong> osservazioni ({earliestPeriod} → <strong>{latestPeriod}</strong>)
-                          </span>
-                        ) : (
-                          <span style={{ color: 'var(--color-text-error)', fontWeight: 600 }}>
-                            Nessun dato definitivo presente in archivio per questa serie.
-                          </span>
-                        )}
-                        {cov.saved_query ? (
-                          <span
-                            style={{
-                              fontSize: 11.5,
-                              padding: '2px 8px',
-                              borderRadius: 999,
-                              background: 'var(--color-bg-info)',
-                              border: '1px solid var(--color-border-info)',
-                              color: 'var(--color-text-info)',
-                              fontWeight: 600,
-                            }}
-                          >
-                            Query SDMX attiva ({cov.saved_query.dataflow_id})
-                          </span>
-                        ) : (
-                          <span
-                            style={{
-                              fontSize: 11.5,
-                              padding: '2px 8px',
-                              borderRadius: 999,
-                              background: 'var(--color-bg-muted)',
-                              border: '1px solid var(--color-border-light)',
-                              color: 'var(--color-text-muted)',
-                            }}
-                          >
-                            Nessuna query SDMX
-                          </span>
-                        )}
-                      </div>
-
-                      {coverageNote(sid)}
-
-                      {showStandaloneSdmxRow && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
-                          {cov.saved_query ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => void handleReloadSdmx(sid)}
-                                disabled={reloading}
-                                title={`Riscarica ${cov.saved_query.dataflow_id} — end:${cov.saved_query.end_period_strategy} start:${cov.saved_query.start_period_strategy}`}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 8,
-                                  fontSize: 12,
-                                  lineHeight: 1,
-                                  border: '1px solid var(--color-border)',
-                                  background: 'var(--color-bg-card)',
-                                  color: 'var(--color-text-secondary)',
-                                  cursor: reloading ? 'not-allowed' : 'pointer',
-                                  opacity: reloading ? 0.6 : 1,
-                                }}
-                              >
-                                {reloading ? 'Ricarica…' : '⟳ Ricarica dati'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void openEditSdmx(sid)}
-                                disabled={reloading}
-                                title="Modifica query SDMX (URL e strategie date)"
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 8,
-                                  fontSize: 12,
-                                  lineHeight: 1,
-                                  border: '1px solid var(--color-border)',
-                                  background: 'var(--color-bg-card)',
-                                  color: 'var(--color-text-secondary)',
-                                  cursor: reloading ? 'not-allowed' : 'pointer',
-                                  opacity: reloading ? 0.6 : 1,
-                                }}
-                              >
-                                ✎
-                              </button>
-                            </>
-                          ) : (
-                            <span style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
-                              Nessuna query SDMX registrata per questa serie.
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => window.open(`/catalogs/istat?q=${encodeURIComponent(sid)}`, '_blank')}
-                            title="Apri la scheda dell'indice nel Catalogo ISTAT"
-                            style={{
-                              padding: '4px 10px',
-                              borderRadius: 8,
-                              fontSize: 12,
-                              lineHeight: 1,
-                              border: '1px solid var(--color-border)',
-                              background: 'var(--color-bg-card)',
-                              color: 'var(--color-text-primary)',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 4,
-                            }}
-                          >
-                            <span>Scheda Indice ISTAT</span>
-                            <span aria-hidden style={{ fontSize: 11 }}>↗</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {showStandaloneSdmxRow && reloadMsg && (
-                        <div
-                          style={{
-                            fontSize: 11.5,
-                            color: reloadMsg.status === 'done' ? 'var(--color-text-success)' : 'var(--color-text-error)',
-                            lineHeight: 1.4,
-                          }}
-                        >
-                          {reloadMsg.msg}
-                        </div>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-              )
-            })()}
-
-            {data.cpv_selections.length > 0 && (
+                      {data.cpv_selections.length > 0 && (
                         <span style={{ marginLeft: 8, padding: '2px 7px', borderRadius: 999, background: 'var(--color-bg-info)', border: '1px solid var(--color-border-info)', color: 'var(--color-text-info)', fontSize: 10 }}>
                           {data.cpv_selections.length} selezionat{data.cpv_selections.length === 1 ? 'o' : 'i'}
                         </span>
@@ -3974,7 +3763,7 @@ export default function CaseWizardV2() {
                           )}
                           <button
                             type="button"
-                            onClick={() => window.open(`/catalogs/istat?q=${encodeURIComponent(sid)}`, '_blank')}
+                            onClick={() => openIstatCatalog(sid)}
                             title="Apri la scheda dell'indice nel Catalogo ISTAT"
                             style={{
                               padding: '4px 10px',
