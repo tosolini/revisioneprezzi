@@ -3256,18 +3256,22 @@ export default function CaseWizardV2() {
                               min={0}
                               max={100}
                               step={0.01}
-                              value={at.weight || ''}
-                              onChange={e => updateAtecoWeight(i, parseFloat(e.target.value) || 0)}
-                              placeholder="—"
-                              style={{
-                                width: 74, padding: '7px 8px', borderRadius: 8, fontSize: 13, fontFamily: 'ui-monospace, monospace', textAlign: 'right',
-                                border: '1.5px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', outline: 'none',
-                              }}
-                            />
-                            <span style={{ fontSize: 11, color: 'var(--color-text-muted)', fontWeight: 700 }}>%</span>
-                          </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 14, fontWeight: 700 }}>CPV selezionati</span>
+                  {data.cpv_selections.length > 0 && (
+                    <span style={{ marginLeft: 8, padding: '2px 7px', borderRadius: 999, background: 'var(--color-bg-info)', border: '1px solid var(--color-border-info)', color: 'var(--color-text-info)', fontSize: 10 }}>
+                      {data.cpv_selections.length} selezionat{data.cpv_selections.length === 1 ? 'o' : 'i'}
+                    </span>
+                  )}
+                </div>
+                {data.cpv_selections.length > 1 && (
+                  <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-text-muted)' }}>Pesi = ripartizione importo (Art. 13)</span>
+                )}
+              </div>
 
-                          <button
+              {data.cpv_selections.length === 0 ? (
                             type="button"
                             onClick={() => removeAteco(i)}
                             aria-label="Rimuovi ATECO"
