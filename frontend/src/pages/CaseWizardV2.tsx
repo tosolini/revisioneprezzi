@@ -3215,10 +3215,10 @@ export default function CaseWizardV2() {
                               Nessuna query SDMX registrata per questa serie.
                             </span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => window.open(`/catalogs/istat?q=${encodeURIComponent(sid)}`, '_blank')}
-                            title="Apri la scheda dell'indice nel Catalogo ISTAT"
+                            onClick={() => {
+                              const w = window.open(`/catalogs/istat?q=${encodeURIComponent(sid)}`, '_blank', 'noopener,noreferrer')
+                              if (w) w.opener = null
+                            }}
                             style={{
                               padding: '4px 10px',
                               borderRadius: 8,
