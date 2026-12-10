@@ -76,7 +76,7 @@ export default function TolSelector({
   }
 
   const handleWeightChange = (code: string, weight: number) => {
-    const safeWeight = Number.isFinite(weight) ? Math.max(0, Math.min(100, weight)) : 0
+    const safeWeight = multiSelect && value.length === 1 ? 100 : (Number.isFinite(weight) ? Math.max(0, Math.min(100, weight)) : 0)
     onChange(value.map(s => (s.code === code ? { ...s, weight: safeWeight } : s)))
   }
 
