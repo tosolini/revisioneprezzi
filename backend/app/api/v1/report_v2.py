@@ -224,7 +224,13 @@ def generate_report_v2(
                 )
                 series_map = {row.id: row for row in series_rows}
                 for sid, raw_wt in components.items():
-                    wt = float(raw_wt) if raw_wt is not None else 0.0
+                    try:
+                        wt = float(raw_wt) if raw_wt is not None else 0.0
+                    except (TypeError, ValueError):
+                        wt = 0.0
+                    if wt != wt or wt in (float("inf"), float("-inf")):
+                        wt = 0.0
+                    wt = max(0.0, min(100.0, wt))
                     row = series_map.get(sid)
                     desc = (
                         f"{row.name} (procedura ante D.M. MIT 743/2026)"
