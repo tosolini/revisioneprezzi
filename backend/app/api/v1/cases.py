@@ -10,6 +10,8 @@ from app.api.v1.wizard_v2 import WizardV2State, normalize_contract_type
 from app.core.database import get_db
 from app.models.case_file import CaseFile
 from app.models.contract_context import ContractContext
+from app.models.revision_cycle import RevisionCycle
+from app.models.revision_result import RevisionResult
 from app.models.wizard_answer import WizardAnswer
 from app.schemas.case import CaseCreate, CaseListResponse, CaseResponse, CaseUpdate
 
@@ -76,13 +78,29 @@ def update_case(case_id: UUID, payload: CaseUpdate, db: Session = Depends(get_db
     return case
 
 
+def _delete_cases(db: Session, cases: list[CaseFile]) -> None:
+    """Elimina pratiche rompendo la FK circolare revision_cycle <-> revision_result."""
+    if not cases:
+        return
+    case_ids = [c.id for c in cases]
+    db.query(RevisionCycle).filter(RevisionCycle.case_id.in_(case_ids)).update(
+        {RevisionCycle.result_id: None}, synchronize_session=False
+    )
+    db.query(RevisionResult).filter(RevisionResult.case_id.in_(case_ids)).update(
+        {RevisionResult.cycle_id: None}, synchronize_session=False
+    )
+    db.flush()
+    for case in cases:
+        db.delete(case)
+    db.commit()
+
+
 @router.delete("/{case_id}", status_code=204)
 def delete_case(case_id: UUID, db: Session = Depends(get_db)):
     case = db.query(CaseFile).filter(CaseFile.id == case_id).first()
     if not case:
         raise HTTPException(status_code=404, detail="Case not found")
-    db.delete(case)
-    db.commit()
+    _delete_cases(db, [case])
 
 
 @router.post("/delete-drafts")
@@ -90,9 +108,7 @@ def delete_draft_cases(db: Session = Depends(get_db)):
     """Elimina in blocco le pratiche lasciate in bozza (status 'draft')."""
     drafts = db.query(CaseFile).filter(CaseFile.status == "draft").all()
     count = len(drafts)
-    for case in drafts:
-        db.delete(case)
-    db.commit()
+    _delete_cases(db, drafts)
     return {"deleted": count}
 
 

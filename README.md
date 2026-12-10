@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.4** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.6** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,17 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.3.6
+
+- **Eliminazione pratiche con cicli/risultati collegati**: introdotto `_delete_cases` in `cases.py` per sciogliere la chiave esterna circolare `revision_cycle <-> revision_result` prima della cancellazione singola o in blocco delle bozze (`POST /api/v1/cases/delete-drafts`).
+- **Pulizia cicli obsoleti e diagnostica dati mancanti**: `ensure_cycles` elimina i cicli non approvati non più coerenti con `anchor_period` o frequenza; `cycle_strict_check` e `RevisionCyclesPanel.tsx` indicano con precisione serie e periodo (base/confronto) mancanti in stato `waiting_data`.
+- **Metadati copertura periodi e UX lavori pre-TOL**: `/api/v1/calculation/v2/coverage` arricchisce ogni serie con nome, frequenza, etichette ATECO/ECOICOP, conteggio e intervallo delle osservazioni definitive; `CaseWizardV2.tsx` mostra questi dettagli nella ricerca serie e nel riepilogo per lavori antecedenti al D.M. MIT 743/2026 (`works_pre_tol`).
+- **Tooling di sviluppo**: aggiunto `pytest-cov==7.1.0` in `backend/requirements.txt` (ripristinato `make test-coverage`), aggiunto `make help` come target predefinito nel `Makefile` e aggiornato `.gitignore` per `.venv*/`, `.ruff_cache/`, `.coverage.*` e `coverage.xml`.
+
+## Novità nella 1.3.5
+
+- **Scheduler settimanale distribuito**: distribuzione dei controlli sui piani di revisione su slot giornalieri/orari settimanali, indice su `revision_plan` (`status`, `schedule`) e gestione migliorata del target datetime in `run_once`.
 
 ## Novità nella 1.3.4
 

@@ -1,59 +1,64 @@
-.PHONY: build up down rebuild shell migrate seed test lint logs setup
+.PHONY: help build up down rebuild shell db-shell migrate migrate-new seed sync-indices test test-coverage lint logs restart setup trivy-scan trivy-scan-all
+.DEFAULT_GOAL := help
 
-rebuild:
+help: ## Mostra questo elenco di comandi
+	@echo "Comandi disponibili:"
+	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+rebuild: ## Ricostruisce le immagini e riavvia tutti i container
 	docker compose -f docker-compose-build.yml build
 	docker compose down
 	docker compose up -d
-build:
+build: ## Costruisce le immagini Docker
 	docker compose -f docker-compose-build.yml build
 
-up:
+up: ## Avvia i container in background
 	docker compose up -d
 
-down:
+down: ## Ferma e rimuove i container
 	docker compose down
 
-setup: up seed
+setup: up seed ## Avvia i container ed esegue il seed iniziale dei cataloghi
 	@echo "=== Setup completato ==="
 	@echo "API: http://localhost:8000"
 	@echo "Docs: http://localhost:8000/docs"
 
-shell:
+shell: ## Apre una shell bash nel container backend
 	docker compose exec backend bash
 
-db-shell:
+db-shell: ## Apre psql nel container del database
 	docker compose exec db psql -U revuser -d revision_db
 
-migrate:
+migrate: ## Applica le migrazioni Alembic (upgrade head)
 	docker compose exec backend alembic upgrade head
 
-migrate-new:
+migrate-new: ## Crea una nuova migrazione Alembic (es. make migrate-new name="descrizione")
 	docker compose exec backend alembic revision --autogenerate -m "$(name)"
 
-seed:
+seed: ## Popola i cataloghi iniziali nel database
 	docker compose exec backend python scripts/seed_catalogs.py
 
-sync-indices:
+sync-indices: ## Sincronizza gli indici da file CSV (es. make sync-indices csv=percorso.csv)
 	docker compose exec backend python scripts/sync_indices.py $(csv)
 
-test:
+test: ## Esegue i test backend con pytest
 	docker compose exec backend python -m pytest tests/ -v
 
-test-coverage:
+test-coverage: ## Esegue i test backend con report di coverage
 	docker compose exec backend python -m pytest tests/ -v --cov=app
 
-lint:
+lint: ## Esegue il linter ruff su app/ e tests/
 	docker compose exec backend ruff check app/ tests/
 
-logs:
+logs: ## Mostra i log in tempo reale del container backend
 	docker compose logs -f backend
 
-restart:
+restart: ## Riavvia il container backend
 	docker compose restart backend
 
 TRIVY_OUTPUT ?= trivy-report
 
-trivy-scan:
+trivy-scan: ## Scansiona le immagini Docker per vulnerabilità HIGH/CRITICAL
 	@mkdir -p $(TRIVY_OUTPUT)
 	@for service in backend frontend parser; do \
 		echo "=== Scanning revprezzi-$$service ==="; \
@@ -73,7 +78,7 @@ trivy-scan:
 	done; \
 	echo "=== Report salvati in $(TRIVY_OUTPUT)/ ==="
 
-trivy-scan-all:
+trivy-scan-all: ## Scansiona le immagini Docker per tutte le severità e salva i report
 	@mkdir -p $(TRIVY_OUTPUT)
 	@for service in backend frontend parser; do \
 		echo "=== Scanning revprezzi-$$service ==="; \

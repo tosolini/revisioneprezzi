@@ -213,6 +213,14 @@ export default function RevisionCyclesPanel({
       const j = await res.json()
       if (!res.ok) throw new Error(j.detail || 'Errore calcolo')
       await onCyclesUpdated()
+      if (j.status === 'waiting_data') {
+        setRefreshMsg({
+          status: 'error',
+          text: j.reason || 'Dati ISTAT mancanti per il periodo selezionato.',
+        })
+      } else {
+        setRefreshMsg(null)
+      }
       const rr = await fetch(`/api/v1/report/v2/cases/${caseId}?cycle=${selectedCycleId}`)
       if (rr.ok) onReportUpdated(await rr.json())
     } catch (e) {
@@ -309,8 +317,8 @@ export default function RevisionCyclesPanel({
           })
         } else {
           setRefreshMsg({
-            status: 'done',
-            text: `Dati ISTAT aggiornati (${totalAdded} aggiunte, ${totalUpdated} aggiornate), ma il periodo non è ancora definitivo su ISTAT.`,
+            status: 'error',
+            text: `Dati ISTAT aggiornati (${totalAdded} aggiunte, ${totalUpdated} aggiornate), ma il ciclo non è calcolabile: ${calcJson.reason || 'dati mancanti per i periodi richiesti.'}`,
           })
         }
       } else {
