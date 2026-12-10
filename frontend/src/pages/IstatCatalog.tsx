@@ -285,7 +285,7 @@ function ImportModal({ onClose, onImported }: { onClose: () => void; onImported:
               href="https://www.istat.it/notizia/il-nuovo-codice-dei-contratti-pubblici-d-lgs-31-marzo-2023-n-36-art-60/"
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: 'var(--color-primary)', textDecoration: 'underline' }}
+              style={{ color: 'var(--color-text-info)', textDecoration: 'underline' }}
             >
               dal Portale ISTAT
             </a>
@@ -399,7 +399,7 @@ function SdmxModal({ onClose, onImported }: { onClose: () => void; onImported: (
               href="https://esploradati.istat.it/databrowser/"
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: 'var(--color-primary)', textDecoration: 'underline' }}
+              style={{ color: 'var(--color-text-info)', textDecoration: 'underline' }}
             >
               Query SDMX
             </a>{' '}
@@ -918,7 +918,7 @@ export default function IstatCatalog() {
             <h2 style={{ margin: '0 0 4px', fontSize: 20 }}>Indici ISTAT</h2>
             <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 14 }}>Serie storiche indici ISTAT per la revisione prezzi</p>
             <p style={{ margin: '8px 0 0', fontSize: 13 }}>
-              <a href="/catalogs/sdmx-queries" style={{ color: 'var(--color-primary)', textDecoration: 'underline' }}>Cerchi tutte le query salvate? Vai al Registro SDMX →</a>
+              <a href="/catalogs/sdmx-queries" style={{ color: 'var(--color-text-info)', textDecoration: 'underline' }}>Cerchi tutte le query salvate? Vai al Registro SDMX →</a>
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -948,11 +948,11 @@ export default function IstatCatalog() {
             )}
             <button onClick={() => setShowSdmx(true)} style={{
               padding: '10px 20px', borderRadius: 8, border: 'none',
-              background: 'var(--color-primary)', color: 'var(--color-bg-card)', cursor: 'pointer', fontSize: 14, fontWeight: 600,
+              background: 'var(--color-primary)', color: 'var(--color-primary-text)', cursor: 'pointer', fontSize: 14, fontWeight: 600,
             }}>Importa Query SDMX</button>
             <button onClick={() => setShowImport(true)} style={{
-              padding: '10px 20px', borderRadius: 8, border: '1px solid var(--color-primary)',
-              background: 'var(--color-bg-card)', color: 'var(--color-primary)', cursor: 'pointer', fontSize: 14, fontWeight: 600,
+              padding: '10px 20px', borderRadius: 8, border: '1px solid var(--color-border)',
+              background: 'var(--color-bg-card)', color: 'var(--color-text-primary)', cursor: 'pointer', fontSize: 14, fontWeight: 600,
             }}>Importa CSV</button>
           </div>
         </div>
@@ -1270,9 +1270,9 @@ export default function IstatCatalog() {
                                   borderRadius: 6,
                                   fontSize: 12,
                                   fontWeight: 600,
-                                  border: '1px solid var(--color-primary)',
-                                  background: 'var(--color-bg-card)',
-                                  color: 'var(--color-primary)',
+                                  border: '1px solid var(--color-border-info)',
+                                  background: 'var(--color-bg-info)',
+                                  color: 'var(--color-text-info)',
                                   cursor: 'pointer',
                                   whiteSpace: 'nowrap',
                                 }}
@@ -1425,9 +1425,9 @@ export default function IstatCatalog() {
                               borderRadius: 6,
                               fontSize: 12,
                               fontWeight: 600,
-                              border: '1px solid var(--color-primary)',
-                              background: 'var(--color-bg-card)',
-                              color: 'var(--color-primary)',
+                              border: '1px solid var(--color-border-info)',
+                              background: 'var(--color-bg-info)',
+                              color: 'var(--color-text-info)',
                               cursor: 'pointer',
                               whiteSpace: 'nowrap',
                             }}
@@ -1541,7 +1541,7 @@ export default function IstatCatalog() {
               </p>
             )}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button onClick={() => setBackfillConfirmOpen(false)} disabled={backfilling} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', cursor: 'pointer' }}>Annulla</button>
+              <button onClick={() => setBackfillConfirmOpen(false)} disabled={backfilling} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', color: 'var(--color-text-secondary)', cursor: 'pointer' }}>Annulla</button>
               <button
                 onClick={handleBackfill}
                 disabled={backfilling || noMissingAndNoOverwrite}

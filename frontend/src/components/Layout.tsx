@@ -30,20 +30,32 @@ export default function Layout({ children }: { children: ReactNode }) {
         position: 'sticky', top: 0, zIndex: 40,
         boxShadow: '0 6px 20px -10px rgba(0, 0, 0, 0.5)',
       }}>
-        <Link to="/" style={{ color: '#fff', textDecoration: 'none', fontWeight: 700, fontSize: 18, whiteSpace: 'nowrap' }}>
-          Revisione Prezzi
+        <Link to="/" style={{ color: '#fff', textDecoration: 'none', fontWeight: 700, fontSize: 18, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <img
+            src="/favicon.svg"
+            alt=""
+            width={24}
+            height={24}
+            style={{
+              display: 'block',
+              flexShrink: 0,
+              borderRadius: 6,
+              border: '1px solid rgba(255, 255, 255, 0.18)',
+            }}
+          />
+          <span>Revisione Prezzi</span>
         </Link>
         <Link to="/" className={isActive('/')} style={{ color: 'var(--color-text-nav)', textDecoration: 'none', fontSize: 14, whiteSpace: 'nowrap' }}>
           Dashboard
+        </Link>
+        <Link to="/catalogs/istat" className={isActive('/catalogs/istat')} style={{ color: 'var(--color-text-nav)', textDecoration: 'none', fontSize: 14, whiteSpace: 'nowrap' }}>
+          Indici ISTAT
         </Link>
         <Link to="/catalogs/cpv" className={isActive('/catalogs/cpv')} style={{ color: 'var(--color-text-nav)', textDecoration: 'none', fontSize: 14, whiteSpace: 'nowrap' }}>
           Catalogo CPV
         </Link>
         <Link to="/catalogs/ateco" className={isActive('/catalogs/ateco')} style={{ color: 'var(--color-text-nav)', textDecoration: 'none', fontSize: 14, whiteSpace: 'nowrap' }}>
           Catalogo ATECO
-        </Link>
-        <Link to="/catalogs/istat" className={isActive('/catalogs/istat')} style={{ color: 'var(--color-text-nav)', textDecoration: 'none', fontSize: 14, whiteSpace: 'nowrap' }}>
-          Indici ISTAT
         </Link>
         <Link to="/catalogs/tol" className={isActive('/catalogs/tol')} style={{ color: 'var(--color-text-nav)', textDecoration: 'none', fontSize: 14, whiteSpace: 'nowrap' }}>
           Tabelle TOL
