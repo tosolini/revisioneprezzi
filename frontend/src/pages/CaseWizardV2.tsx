@@ -3060,6 +3060,8 @@ export default function CaseWizardV2() {
                     border: '1.5px solid var(--color-border-light)',
                     background: 'var(--color-bg-card)',
                     boxShadow: '0 1px 3px var(--color-shadow)',
+                    textTransform: 'none',
+                    letterSpacing: 'normal',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 10,
