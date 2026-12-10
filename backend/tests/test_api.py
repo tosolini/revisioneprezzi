@@ -162,6 +162,68 @@ def test_report_v2_pre_tol_classification(client):
     assert cls_sec["items"][0]["amount"] == 100000.0
 
 
+def test_report_v2_pre_tol_composite_classification(client):
+    db = SessionLocal()
+    sid1 = f"PRETOL_A_{uuid.uuid4().hex[:5]}"
+    sid2 = f"PRETOL_B_{uuid.uuid4().hex[:5]}"
+    db.add_all(
+        [
+            IndexSeries(
+                id=sid1,
+                name="Costo costruzione fabbricato test",
+                source="ISTAT",
+                classification_ref="works",
+                frequency="monthly",
+                normative_category="works",
+            ),
+            IndexSeries(
+                id=sid2,
+                name="Costo costruzione tronco stradale test",
+                source="ISTAT",
+                classification_ref="works",
+                frequency="monthly",
+                normative_category="works",
+            ),
+        ]
+    )
+    db.commit()
+    db.close()
+
+    cid = _make_case(client, title="Lavori ante DM 743 multi-indice")
+    wiz_put = client.put(
+        f"/api/v1/cases/{cid}/wizard-v2",
+        json={
+            "current_step": 5,
+            "contract_type": "works",
+            "works_pre_tol": True,
+            "amount": 200000.0,
+            "indices_config": {
+                "type": "composite",
+                "method": "weighted_values",
+                "components": {sid1: 60.0, sid2: 40.0},
+            },
+        },
+    )
+    assert wiz_put.status_code == 200
+
+    rep = client.get(f"/api/v1/report/v2/cases/{cid}")
+    assert rep.status_code == 200
+    sections = rep.json()["sections"]
+    cls_sec = next(s for s in sections if s["title"] == "Classificazione")["data"]
+    assert cls_sec["type"] == "PRE_TOL"
+    assert cls_sec["series_id"] is None
+    assert cls_sec["total_weight"] == 100.0
+    assert cls_sec["total_amount"] == 200000.0
+    assert len(cls_sec["items"]) == 2
+    by_code = {it["code"]: it for it in cls_sec["items"]}
+    assert by_code[sid1]["weight_percent"] == 60.0
+    assert by_code[sid1]["amount"] == 120000.0
+    assert "Costo costruzione fabbricato test" in by_code[sid1]["description"]
+    assert by_code[sid2]["weight_percent"] == 40.0
+    assert by_code[sid2]["amount"] == 80000.0
+    assert "Costo costruzione tronco stradale test" in by_code[sid2]["description"]
+
+
 def test_classify_endpoint(client):
     resp = client.post(
         "/api/v1/classify", json={"cpv_primary": "90910000-9", "contract_type": "service"}

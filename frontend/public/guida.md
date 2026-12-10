@@ -51,7 +51,7 @@ Il passaggio numero due, per **Servizi, Forniture e Misti**, è quello relativo 
 
 Rimarrà in carico all’utente la ripartizione, se i codici sono più di uno, dei pesi in percentuale sulla suddivisione economica del contratto.
 
-Per i contratti di **Lavori**, il passaggio numero due propone la selezione delle **TOL** (Tipologie Omogenee Lavorazioni, obbligatorie per le procedure avviate dalla pubblicazione del D.M. MIT 743/2026). Per bandi o affidamenti precedenti è disponibile l'opzione **“Procedura antecedente al D.M. MIT 743/2026 (senza TOL)”**, che consente di cercare e selezionare direttamente la serie ISTAT di riferimento.
+Per i contratti di **Lavori**, il passaggio numero due propone la selezione delle **TOL** (Tipologie Omogenee Lavorazioni, obbligatorie per le procedure avviate dalla pubblicazione del D.M. MIT 743/2026). Per bandi o affidamenti precedenti è disponibile l'opzione **“Procedura antecedente al D.M. MIT 743/2026 (senza TOL)”**, che consente di cercare e selezionare una serie ISTAT di riferimento oppure più serie ponderate (con somma dei pesi pari al 100%, se previste nei documenti di gara).
 
 ![](screenshots/cpv.jpeg)
 
