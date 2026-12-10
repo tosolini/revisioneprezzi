@@ -203,23 +203,54 @@ def generate_report_v2(
             }
         else:
             indices_cfg = v2_state.get("indices_config")
+            components = (
+                indices_cfg.get("components")
+                if isinstance(indices_cfg, dict) and isinstance(indices_cfg.get("components"), dict)
+                else None
+            )
             pre_tol_sid = (
                 indices_cfg.get("single_series_id")
                 if isinstance(indices_cfg, dict)
                 else None
             )
-            series_row = (
-                db.query(IndexSeries).filter(IndexSeries.id == pre_tol_sid).first()
-                if pre_tol_sid
-                else None
-            )
-            pre_tol_desc = (
-                f"{series_row.name} (procedura ante D.M. MIT 743/2026)"
-                if series_row and series_row.name
-                else "Indice ISTAT previgente (procedura ante D.M. MIT 743/2026)"
-            )
-            pre_tol_items = (
-                [
+
+            pre_tol_items: list[dict] = []
+            if components:
+                series_ids = list(components.keys())
+                series_rows = (
+                    db.query(IndexSeries).filter(IndexSeries.id.in_(series_ids)).all()
+                    if series_ids
+                    else []
+                )
+                series_map = {row.id: row for row in series_rows}
+                for sid, raw_wt in components.items():
+                    wt = float(raw_wt) if raw_wt is not None else 0.0
+                    row = series_map.get(sid)
+                    desc = (
+                        f"{row.name} (procedura ante D.M. MIT 743/2026)"
+                        if row and row.name
+                        else "Indice ISTAT previgente (procedura ante D.M. MIT 743/2026)"
+                    )
+                    pre_tol_items.append(
+                        {
+                            "code": sid,
+                            "description": desc,
+                            "weight_percent": wt,
+                            "amount": (
+                                round(total_amount * wt / 100.0, 2)
+                                if total_amount is not None
+                                else None
+                            ),
+                        }
+                    )
+            elif pre_tol_sid:
+                series_row = db.query(IndexSeries).filter(IndexSeries.id == pre_tol_sid).first()
+                pre_tol_desc = (
+                    f"{series_row.name} (procedura ante D.M. MIT 743/2026)"
+                    if series_row and series_row.name
+                    else "Indice ISTAT previgente (procedura ante D.M. MIT 743/2026)"
+                )
+                pre_tol_items = [
                     {
                         "code": pre_tol_sid,
                         "description": pre_tol_desc,
@@ -227,15 +258,13 @@ def generate_report_v2(
                         "amount": round(total_amount, 2) if total_amount is not None else None,
                     }
                 ]
-                if pre_tol_sid
-                else []
-            )
+
             classification_data = {
                 "type": "PRE_TOL",
-                "series_id": pre_tol_sid,
+                "series_id": pre_tol_items[0]["code"] if len(pre_tol_items) == 1 else None,
                 "description": "Procedura antecedente al D.M. MIT 743/2026 (senza TOL)",
                 "items": pre_tol_items,
-                "total_weight": 100.0 if pre_tol_items else 0.0,
+                "total_weight": round(sum(it["weight_percent"] for it in pre_tol_items), 2),
                 "total_amount": total_amount,
             }
     else:
