@@ -360,3 +360,65 @@ def test_sample_saved_queries_status_check(client, db, monkeypatch):
             synchronize_session=False
         )
         db.commit()
+
+
+def test_build_sdmx_url_tol_dimensions():
+    """Verifica chiave SDMX TOL (INDTOL_CST_2022.N.{code}) e copertura 20/20."""
+    from app.services.sdmx_backfill import TOL_FABABB_TO_ISTAT, TOL_ISTAT_TO_FABABB
+
+    assert len(TOL_FABABB_TO_ISTAT) == 20
+    assert len(TOL_ISTAT_TO_FABABB) == 20
+
+    cases = [
+        ("FABABB101", "BUIL_ART_NOHEPROT"),
+        ("FABABB102", "BUIL_ART_HEPROT"),
+        ("FABABB103", "ARC_RES_HE"),
+        ("FABABB105", "PAV_BITCONG"),
+    ]
+    for fababb_id, istat_code in cases:
+        s = IndexSeries(
+            id=fababb_id,
+            name=f"TOL {fababb_id}",
+            classification_ref="tol",
+            frequency="monthly",
+        )
+        url = build_sdmx_url(s)
+        assert url is not None
+        assert "IT1,145_362_DCSC_INDICITOL_1,1.0" in url
+        assert f"/M.IT.INDTOL_CST_2022.N.{istat_code}/ALL/" in url
+        assert "startPeriod=2022-01-01" in url
+
+
+@pytest.mark.parametrize(
+    "series_id,classification_ref,frequency",
+    [
+        ("ISTAT_WAGES_ATECO_0010", "wages_ateco", "monthly"),
+        ("ISTAT_WAGES_ATECO_41", "wages_ateco", "monthly"),
+        ("ISTAT_PS_BUSINESS_49", "ps_business", "quarterly"),
+        ("ISTAT_PS_BUSINESS_105", "ps_business", "monthly"),
+        ("ISTAT_PPI_0020_D", "ppi", "monthly"),
+        ("ISTAT_PPI_263", "ppi", "monthly"),
+        ("ISTAT_NIC_ECOICOP2_00", "nic_ecoicop2", "monthly"),
+        ("ISTAT_NIC_ECOICOP2_01111", "nic_ecoicop2", "monthly"),
+        ("FABABB101", "tol", "monthly"),
+        ("FABABB102", "tol", "monthly"),
+    ],
+)
+def test_build_sdmx_url_passes_local_validation_all_types(
+    series_id: str, classification_ref: str, frequency: str
+):
+    """Ogni tipologia (IR, PPS, PPI, PC, TOL) produce un URL valido per _validate_sdmx_url."""
+    from app.api.v1.indices import _validate_sdmx_url
+
+    s = IndexSeries(
+        id=series_id,
+        name=f"Test {series_id}",
+        classification_ref=classification_ref,
+        frequency=frequency,
+    )
+    url = build_sdmx_url(s)
+    assert url is not None
+    normalized, dataflow_id, key_part = _validate_sdmx_url(url)
+    assert normalized.startswith("https://esploradati.istat.it/SDMXWS/rest/data/")
+    assert dataflow_id
+    assert key_part

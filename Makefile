@@ -44,6 +44,9 @@ sync-indices: ## Sincronizza gli indici da file CSV (es. make sync-indices csv=p
 test: ## Esegue i test backend con pytest
 	docker compose exec backend python -m pytest tests/ -v
 
+test-istat-live: ## Esegue i test live SDMX contro esploradati.istat.it (~3.5 min)
+	docker compose exec -e RUN_ISTAT_LIVE_TESTS=1 backend python -m pytest tests/test_sdmx_live.py -v -s -m istat_live
+
 test-coverage: ## Esegue i test backend con report di coverage
 	docker compose exec backend python -m pytest tests/ -v --cov=app
 

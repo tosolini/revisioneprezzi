@@ -6,7 +6,7 @@ Le query sono delle voci di richiamo all’interno di ISTAT che permettono di pr
 
 La Query viene salvata la prima volta, e poi riutilizzata dalla macchina per le volte successive, ovvero quando sarà necessario reperire gli indici aggiornati.
 
-Per procedere al controllo: andare nella voce di menu (in alto barra nera) **“Indici ISTAT”**. Nel primo blocco compariranno le 4 macro-sezioni relative alle tabelle D2/D3 della legge 36/2023. Poco sotto un motore di ricerca, possiamo cercare per codice o per nome descrittivo
+Per procedere al controllo: andare nella voce di menu (in alto barra nera) **“Indici ISTAT”**. Nel primo blocco compariranno su una riga le 5 macro-sezioni relative alle **TOL** e alle **tabelle D2/D3** della legge 36/2023 (`PPI`, `PPS`, `IR`, `PC/NIC`, `TOL`). Poco sotto un motore di ricerca, possiamo cercare per codice o per nome descrittivo
 
 ![](screenshots/sdmx-1.png)
 
@@ -20,7 +20,7 @@ Dall’immagine qui sotto, possiamo vedere la Query per esteso, e poco sotto la 
 
 ## Cosa succede se non è presente la Query?
 
-Dobbiamo reperirla andando a filtrare opportunamente la base dati di Istat. In alto, come anticipato, ci sono quattro sezioni, che corrispondono agli indici delle **tabelle D2 e D3**. Dentro ognuna di esse è presente il pulsante **“Apri EsploraDati”**, il quale ci aprirà una nuova finestra del browser portandoci dentro il database di Istat nella macro-sezione di riferimento corretta.
+Dobbiamo reperirla andando a filtrare opportunamente la base dati di Istat. In alto, come anticipato, ci sono cinque sezioni, che corrispondono alle **TOL** (`145_362_DCSC_INDICITOL_1`) e agli indici delle **tabelle D2 e D3**. Dentro ognuna di esse è presente il pulsante **“Apri EsploraDati”**, il quale ci aprirà una nuova finestra del browser portandoci dentro il database di Istat nella macro-sezione di riferimento corretta.
 
 Utilizziamo il tasto **“Selezioni”** (icona a forma di imbuto) in alto a sinistra, si apre una procedura a passi che può variare a seconda della sezione di riferimento. In linea di massima consiglio di compilarle tutte. Con maggiore attenzione  all’indice ATECO o codice ECOICOP che ci permetterà di ottenere l’indice preciso. Una volta applicati i filtri vedremo a video la tabella con i dati grezzi degli indici, sopra in alto a destra sono presenti tre tasti, il primo con il simbolo “< >” è la Query SDMX.  Copiamo il codice della sezione "Query del dato" generalmente quella più in basso. Si veda l'immagine seguente:
 
@@ -28,7 +28,7 @@ Utilizziamo il tasto **“Selezioni”** (icona a forma di imbuto) in alto a sin
 
 Una volta copiata la query, torniamo a RevisionePrezzi, sempre nella pagina **“Indici ISTAT”** dove eravamo in precedenza (e che dovrebbe essere rimasta aperta nel browser). In alto è presente il tasto “Importa Query SDMX”, nella maschera che appare basta incollare e premere “Importa”. La macchina provvederà a scaricare i dati. A seconda della quantità richiesta potrebbe metterci anche qualche minuto.
 
-Per i gruppi ISTAT standard (PPI, PPS, Retribuzioni ATECO, NIC ECOICOP 2) è inoltre disponibile il pulsante **“Popola query mancanti”**, che mostra un'anteprima delle serie predicibili e salva in DB le query SDMX mancanti senza chiamare ISTAT. Dopo il popolamento è possibile eseguire un **“Test a campione (3)”** per verificare rapidamente lo stato HTTP (`200 OK` vs errore) oppure avviare **“Verifica e scarica in coda”** nel pieno rispetto del limite ISTAT (massimo 3 query al minuto).
+Per i gruppi ISTAT standard (PPI, PPS, Retribuzioni ATECO, NIC ECOICOP 2, TOL) è inoltre disponibile il pulsante **“Popola query mancanti”**, che mostra un'anteprima delle serie predicibili e salva in DB le query SDMX mancanti senza chiamare ISTAT. Dopo il popolamento è possibile eseguire un **“Test a campione (3)”** per verificare rapidamente lo stato HTTP (`200 OK` vs errore) oppure avviare **“Verifica e scarica in coda”** nel pieno rispetto del limite ISTAT (massimo 3 query al minuto).
 
 Se abbiamo più indici richiesti dal CPV, dobbiamo ripetere la procedura per ognuno di essi. Lo scopo è di avere prima della pratica i dati più “*freschi*” possibile.
 

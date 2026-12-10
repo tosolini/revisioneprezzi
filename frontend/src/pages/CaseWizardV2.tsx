@@ -1046,6 +1046,7 @@ export default function CaseWizardV2() {
   const [mappings, setMappings] = useState<Record<string, CpvMapping>>({})
   const [mappingLoading, setMappingLoading] = useState(false)
   const [periodCoverage, setPeriodCoverage] = useState<Record<string, PeriodCoverage> | null>(null)
+  const [resolvedTolSeries, setResolvedTolSeries] = useState<Array<{ code: string; weight: number; seriesId: string }>>([])
   const [coverageLoading, setCoverageLoading] = useState(false)
   const [indicesRefreshing, setIndicesRefreshing] = useState(false)
   const [indicesRefreshFeedback, setIndicesRefreshFeedback] = useState<string | null>(null)
@@ -1253,6 +1254,7 @@ export default function CaseWizardV2() {
   const invalidateDerivedForClassificationChange = () => {
     setMappings({})
     setPeriodCoverage(null)
+    setResolvedTolSeries([])
     setReportData(null)
     setData(prev => {
       if (prev.indices_config || prev.result) {
@@ -1539,6 +1541,24 @@ export default function CaseWizardV2() {
       fetchMappings(data.cpv_selections, data.ateco_selections)
     }
   }, [currentStep, data.cpv_selections, data.ateco_selections, fetchMappings])
+  const resolveTolSeriesIds = useCallback(async (selections: TolSelection[]): Promise<{ code: string; weight: number; seriesId: string }[]> => {
+    const results = await Promise.all(
+      selections.map(async sel => {
+        try {
+          const res = await fetch(`/api/v1/tol/${sel.code}/indices`)
+          const body: unknown = await res.json()
+          const indices = Array.isArray(body) ? body.filter(isRecord) : []
+          const active = indices.find(i => i['is_active'] === true)
+          const seriesId = active && typeof active['series_id'] === 'string' ? active['series_id'] : `TOL_${sel.code}`
+          return { code: sel.code, weight: sel.weight, seriesId }
+        } catch {
+          return { code: sel.code, weight: sel.weight, seriesId: `TOL_${sel.code}` }
+        }
+      })
+    )
+    return results
+  }, [])
+
   // Copertura periodi: mostra chiaramente se i periodi richiesti esistono
   // nelle serie selezionate o vengono soddisfatti per fallback.
   const fetchPeriodCoverage = useCallback(async (mappingsOverride?: Record<string, CpvMapping>) => {
@@ -1550,9 +1570,19 @@ export default function CaseWizardV2() {
     const currentMappings = mappingsOverride || mappings
     const series: Record<string, number> = {}
     if (data.contract_type === 'works' && data.works_pre_tol) {
+      setResolvedTolSeries([])
       for (const e of getPreTolEntries(data.indices_config)) {
         series[e.seriesId] = e.weight
       }
+    } else if (data.contract_type === 'works' && !data.works_pre_tol && (data.tol_selections?.length ?? 0) > 0) {
+      const resolved = await resolveTolSeriesIds(data.tol_selections!)
+      if (!isMountedRef.current) return
+      setResolvedTolSeries(resolved)
+      for (const r of resolved) {
+        series[r.seriesId] = r.weight
+      }
+    } else {
+      setResolvedTolSeries([])
     }
     for (const sel of data.cpv_selections) {
       const m = currentMappings[sel.cpv_code]
@@ -1610,7 +1640,7 @@ export default function CaseWizardV2() {
     } finally {
       setCoverageLoading(false)
     }
-  }, [currentStep, mappings, data.base_period, data.comparison_period, data.cpv_selections, data.contract_type, data.works_pre_tol, data.indices_config])
+  }, [currentStep, mappings, data.base_period, data.comparison_period, data.cpv_selections, data.contract_type, data.works_pre_tol, data.indices_config, data.tol_selections, resolveTolSeriesIds])
 
   useEffect(() => {
     void fetchPeriodCoverage()
@@ -2115,24 +2145,6 @@ export default function CaseWizardV2() {
     } finally {
       setLoading(false)
     }
-  }
-
-  const resolveTolSeriesIds = async (selections: TolSelection[]): Promise<{ code: string; weight: number; seriesId: string }[]> => {
-    const results = await Promise.all(
-      selections.map(async sel => {
-        try {
-          const res = await fetch(`/api/v1/tol/${sel.code}/indices`)
-          const body: unknown = await res.json()
-          const indices = Array.isArray(body) ? body.filter(isRecord) : []
-          const active = indices.find(i => i['is_active'] === true)
-          const seriesId = active && typeof active['series_id'] === 'string' ? active['series_id'] : `TOL_${sel.code}`
-          return { code: sel.code, weight: sel.weight, seriesId }
-        } catch {
-          return { code: sel.code, weight: sel.weight, seriesId: `TOL_${sel.code}` }
-        }
-      })
-    )
-    return results
   }
 
   const loadCycles = async () => {
@@ -3728,8 +3740,8 @@ export default function CaseWizardV2() {
                   Pesi e serie ISTAT
                 </h2>
                 <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5, color: 'var(--color-text-muted)', maxWidth: 580 }}>
-                  {data.contract_type === 'works' && data.works_pre_tol
-                    ? 'Verifica la disponibilità dei dati, l’ultimo periodo aggiornato e la query SDMX della serie ISTAT selezionata prima di calcolare.'
+                  {data.contract_type === 'works'
+                    ? 'Verifica la disponibilità dei dati, l’ultimo periodo aggiornato e la query SDMX delle serie ISTAT selezionate prima di calcolare.'
                     : 'Associazione CPV → indici secondo Tabella D (All. II.2-bis). Verifica i pesi e la disponibilità dei dati prima di calcolare.'}
                 </p>
               </div>
@@ -3775,9 +3787,23 @@ export default function CaseWizardV2() {
               </div>
             )}
 
-            {data.contract_type === 'works' && data.works_pre_tol && getPreTolEntries(data.indices_config).length > 0 && (() => {
-              const preTolEntries = getPreTolEntries(data.indices_config)
-              const hasNonConstruction = preTolEntries.some(entry => {
+            {data.contract_type === 'works' && (() => {
+              const worksCards: Array<{ seriesId: string; weight: number; tolCode?: string }> = data.works_pre_tol
+                ? getPreTolEntries(data.indices_config).map(e => ({ seriesId: e.seriesId, weight: e.weight }))
+                : resolvedTolSeries.map(r => ({ seriesId: r.seriesId, weight: r.weight, tolCode: r.code }))
+
+              if (worksCards.length === 0) {
+                if (!data.works_pre_tol && (data.tol_selections?.length ?? 0) > 0 && coverageLoading) {
+                  return (
+                    <div style={{ padding: 16, borderRadius: 12, border: '1.5px solid var(--color-border-light)', background: 'var(--color-bg-card)', fontSize: 13, color: 'var(--color-text-muted)' }}>
+                      Risoluzione serie ISTAT e verifica copertura periodi per le TOL selezionate…
+                    </div>
+                  )
+                }
+                return null
+              }
+
+              const hasNonConstruction = data.works_pre_tol && worksCards.some(entry => {
                 const cov = periodCoverage?.[entry.seriesId]
                 const searchMatch = indexSearch['__works_pre_tol__']?.results.find(r => r.id === entry.seriesId)
                 return isLikelyNonConstructionIndex(entry.seriesId, {
@@ -3786,6 +3812,7 @@ export default function CaseWizardV2() {
                   ecoicop_label: cov?.ecoicop_label ?? searchMatch?.ecoicop_label ?? null,
                 })
               })
+
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   {hasNonConstruction && (
@@ -3803,10 +3830,12 @@ export default function CaseWizardV2() {
                       <strong>Avviso normativo (art. 60, c. 3, lett. a, D.Lgs. 36/2023):</strong> negli appalti di lavori in regime transitorio Pre-TOL si applicano gli indici sintetici di costo di costruzione ISTAT. Indici tipici di servizi/forniture (NIC, PPI/PPS, retribuzioni orarie) non vanno mescolati nella revisione ordinaria lavori, salvo contratti misti o rinegoziazione (artt. 9 e 120).
                     </div>
                   )}
-                  {preTolEntries.map(entry => {
+                  {worksCards.map(entry => {
                     const sid = entry.seriesId
                     const cov = periodCoverage?.[sid]
-                    const searchMatch = indexSearch['__works_pre_tol__']?.results.find(r => r.id === sid)
+                    const searchMatch = data.works_pre_tol
+                      ? indexSearch['__works_pre_tol__']?.results.find(r => r.id === sid)
+                      : undefined
                     const seriesName = cov?.series_name ?? searchMatch?.name ?? null
                     const atecoLabel = cov?.ateco_label ?? searchMatch?.ateco_label ?? null
                     const ecoicopLabel = cov?.ecoicop_label ?? searchMatch?.ecoicop_label ?? null
@@ -3816,10 +3845,10 @@ export default function CaseWizardV2() {
                     const obsCount = cov?.observation_count ?? null
                     const latestPeriod = cov?.latest_period ? cov.latest_period.slice(0, 7) : null
                     const earliestPeriod = cov?.earliest_period ? cov.earliest_period.slice(0, 7) : null
-                    const showStandaloneSdmxRow = !!cov && cov.satisfied && !cov.missing
+                    const showStandaloneSdmxRow = !!cov
                     return (
                       <div
-                        key={sid}
+                        key={entry.tolCode ? `${entry.tolCode}-${sid}` : sid}
                         style={{
                           padding: 16,
                           borderRadius: 12,
@@ -3833,6 +3862,22 @@ export default function CaseWizardV2() {
                       >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            {entry.tolCode && (
+                              <span
+                                style={{
+                                  fontFamily: 'ui-monospace, monospace',
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  color: 'var(--color-text-primary)',
+                                  background: 'var(--color-bg-muted)',
+                                  border: '1px solid var(--color-border-light)',
+                                  padding: '3px 8px',
+                                  borderRadius: 8,
+                                }}
+                              >
+                                {entry.tolCode}
+                              </span>
+                            )}
                             <span
                               style={{
                                 fontFamily: 'ui-monospace, monospace',

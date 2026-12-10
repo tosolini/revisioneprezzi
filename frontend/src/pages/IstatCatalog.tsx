@@ -958,18 +958,18 @@ export default function IstatCatalog() {
         </div>
 
         <div style={{ padding: "14px 16px", borderRadius: 12, border: "1px solid var(--color-border-light)", background: "var(--color-bg-muted)", display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "var(--color-text-muted)" }}>Dove cercare per tabelle D2/D3</div>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "var(--color-text-muted)" }}>Dove cercare su EsploraDati (TOL e tabelle D2/D3)</div>
           <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--color-text-secondary)" }}>
-            Parti da queste 4 tabelle EsploraDati e filtra per il codice della tabella (ATECO/ECOICOP). Copia il template SDMX per evitare 422 <code style={{ fontFamily: "monospace", fontSize: 11 }}>unfiltered_dimensions</code> (IR usa <code style={{ fontFamily: "monospace", fontSize: 11 }}>WAGE_E_2021.N.10</code>).
+            Parti da queste 5 tabelle EsploraDati e filtra per il codice della tabella (ATECO/ECOICOP/TOL). Copia il template SDMX per evitare 422 <code style={{ fontFamily: "monospace", fontSize: 11 }}>unfiltered_dimensions</code> (IR usa <code style={{ fontFamily: "monospace", fontSize: 11 }}>WAGE_E_2021.N.10</code>, TOL usa <code style={{ fontFamily: "monospace", fontSize: 11 }}>INDTOL_CST_2022.N</code>).
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))", gap: 8 }}>
-            {(["PPI", "PPS", "IR", "PC"] as ExplorerIndexType[]).map(t => {
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(175px,1fr))", gap: 8 }}>
+            {(["PPI", "PPS", "IR", "PC", "TOL"] as ExplorerIndexType[]).map(t => {
               const leaf = EXPLORER_LEAF_URLS[t]
               const rawCode = extractCodeForTemplate(searchQuery)
               const code = rawCode || ""
-              const sdmx = code ? sdmxTemplateFor(t, code) : sdmxTemplateFor(t, "263")
+              const sdmx = code ? sdmxTemplateFor(t, code) : sdmxTemplateFor(t, t === "TOL" ? "PAV_BITCONG" : "263")
               return (
-                <div key={t} style={{ padding: "10px 12px", borderRadius: 10, background: "var(--color-bg-card)", border: "1px solid var(--color-border-light)" }}>
+                <div key={t} style={{ minWidth: 0, padding: "10px 12px", borderRadius: 10, background: "var(--color-bg-card)", border: "1px solid var(--color-border-light)" }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: "var(--color-text-primary)" }}>{EXPLORER_LABELS[t]}</div>
                   <div style={{ fontSize: 11, color: "var(--color-text-muted)", marginTop: 2, fontFamily: "monospace" }}>{DATAFLOW_BY_TYPE[t]}</div>
                   <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
@@ -980,6 +980,7 @@ export default function IstatCatalog() {
                   {t === "PC" && <div style={{ fontSize: 10, color: "var(--color-text-warning)", marginTop: 2 }}>Filtra MISURA=4 (numero indice), base 2025 dal 2026-01</div>}
                   {t === "PPI" && <div style={{ fontSize: 10, color: "var(--color-text-light)" }}>Tabella diretta: 145_360…</div>}
                   {t === "PPS" && <div style={{ fontSize: 10, color: "var(--color-text-light)" }}>Tabella diretta: 145_376… trimestrale Q</div>}
+                  {t === "TOL" && <div style={{ fontSize: 10, color: "var(--color-text-warning)", marginTop: 2 }}>INDTOL_CST_2022, grezzo (N), base 2022=100, mensile M</div>}
                 </div>
               )
             })}
@@ -1234,6 +1235,7 @@ export default function IstatCatalog() {
                                   : hit.id.includes('_PPS_') ? 'PPS'
                                   : hit.id.includes('_RCO_') || hit.id.includes('_IR_') ? 'IR'
                                   : hit.id.includes('_NIC_') || hit.id.includes('_PC_') ? 'PC'
+                                  : hit.id.startsWith('FABABB') || hit.classification_ref === 'tol' ? 'TOL'
                                   : null
                                 const leaf = detectedType ? EXPLORER_LEAF_URLS[detectedType] : null
                                 return leaf ? (

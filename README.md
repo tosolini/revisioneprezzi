@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.8** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.3.9** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,12 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.3.9
+
+- **Riferimento TOL e catalogo completo nel Catalogo ISTAT**: aggiunta la 5ª card **TOL — Tipologie omogenee di lavorazioni** (`145_362_DCSC_INDICITOL_1`) accanto a `PPI`, `PPS`, `IR` e `PC/NIC` nella barra EsploraDati su una singola riga (`IstatCatalog.tsx`, `istatExplorer.ts`), con link diretto alla tabella ISTAT e template SDMX `M.IT.INDTOL_CST_2022.N.{code}` (`startPeriod=2022-01-01`).
+- **Mapping SDMX e auto-seed per tutte le 20 TOL (`FABABB101..120`)**: corretti `sdmx_backfill.py` (dimensioni `INDTOL_CST_2022.N.` e mapping `TOL.1..3` → `BUIL_ART_NOHEPROT`, `BUIL_ART_HEPROT`, `ARC_RES_HE`), `auto_seed.py` (`classification_ref="tol"` per `FABABB101..120`) e `istat_data_config.yaml`, con test dedicati in `test_sdmx_backfill.py`.
+- **Aggiornamento guida utente**: aggiornata `frontend/public/guida.md` con le 5 sezioni EsploraDati (incluso TOL) e il relativo gruppo per il popolamento automatico delle query.
 
 ## Novità nella 1.3.8
 
