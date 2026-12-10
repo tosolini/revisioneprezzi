@@ -3257,11 +3257,21 @@ export default function CaseWizardV2() {
                               max={100}
                               step={0.01}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 14, fontWeight: 700 }}>CPV selezionati</span>
-                  {data.cpv_selections.length > 0 && (
-                    <span style={{ marginLeft: 8, padding: '2px 7px', borderRadius: 999, background: 'var(--color-bg-info)', border: '1px solid var(--color-border-info)', color: 'var(--color-text-info)', fontSize: 10 }}>
+              <span
+                style={{
+                  marginLeft: 8,
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  background: 'var(--color-bg-info)',
+                  border: '1px solid var(--color-border-info)',
+                  color: 'var(--color-text-info)',
+                  fontSize: 10,
+                }}
+              >
+                {data.cpv_selections.length} selezionat{data.cpv_selections.length === 1 ? 'o' : 'i'}
+              </span>
+            )}
+          </div>
                       {data.cpv_selections.length} selezionat{data.cpv_selections.length === 1 ? 'o' : 'i'}
                     </span>
                   )}
