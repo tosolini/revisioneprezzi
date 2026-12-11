@@ -34,7 +34,7 @@ def _seed_series(db, values_by_month: list[tuple[date, float]], freq: str = "mon
 
 
 def test_plurimensile_single_normalization_base_100_and_mean(db):
-    """Primo indice 113,4 normalizzato a 100; mesi successivi +1%, +2%, +5% -> media 102,0 (+2,0%)."""
+    """Primo indice 113,4 -> base 100; mesi successivi +1%, +2%, +5% -> media 102,0."""
     sid = _seed_series(
         db,
         [
@@ -137,13 +137,25 @@ def test_plurimensile_composite_different_raw_levels(db):
 
 
 def test_plurimensile_quarterly_cycle_requires_all_intermediate_months(db):
-    """Un ciclo trimestrale resta waiting_data se manca un mese intermedio, poi calcola con media."""
+    """Ciclo trimestrale resta waiting_data se manca un mese intermedio, poi calcola."""
     sid = f"PLURI_CYC_{uuid.uuid4().hex[:8]}"
     db.add(IndexSeries(id=sid, name="Serie Ciclo", source="TEST", frequency="monthly"))
-    db.add(IndexObservation(series_id=sid, ref_period=date(2025, 1, 1), value=113.4, is_definitive=True))
+    db.add(
+        IndexObservation(
+            series_id=sid, ref_period=date(2025, 1, 1), value=113.4, is_definitive=True
+        )
+    )
     # Manca febbraio 2025-02
-    db.add(IndexObservation(series_id=sid, ref_period=date(2025, 3, 1), value=117.936, is_definitive=True))
-    db.add(IndexObservation(series_id=sid, ref_period=date(2025, 4, 1), value=124.74, is_definitive=True))
+    db.add(
+        IndexObservation(
+            series_id=sid, ref_period=date(2025, 3, 1), value=117.936, is_definitive=True
+        )
+    )
+    db.add(
+        IndexObservation(
+            series_id=sid, ref_period=date(2025, 4, 1), value=124.74, is_definitive=True
+        )
+    )
 
     case = CaseFile(title="Test SAL Plurimensile", status="draft")
     db.add(case)
@@ -176,7 +188,11 @@ def test_plurimensile_quarterly_cycle_requires_all_intermediate_months(db):
     assert reason is not None and "2025-02" in reason
 
     # Aggiungi febbraio e calcola
-    db.add(IndexObservation(series_id=sid, ref_period=date(2025, 2, 1), value=115.668, is_definitive=True))
+    db.add(
+        IndexObservation(
+            series_id=sid, ref_period=date(2025, 2, 1), value=115.668, is_definitive=True
+        )
+    )
     db.commit()
 
     out = calculate_cycle(db, cyc)

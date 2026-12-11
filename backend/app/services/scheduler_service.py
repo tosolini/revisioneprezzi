@@ -119,7 +119,9 @@ def run_due(
                 # strict data check
                 components = {s.series_id: s.weight for s in plan.series}
                 freq_map = {s.series_id: s.frequency for s in plan.series}
-                plurimensile = resolve_plan_averaging_mode(db, plan, plan.case_id) == "plurimensile_mean"
+                plurimensile = (
+                    resolve_plan_averaging_mode(db, plan, plan.case_id) == "plurimensile_mean"
+                )
                 data_ok = True
                 missing: list[str] = []
                 for sid in components:

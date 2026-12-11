@@ -89,7 +89,10 @@ class CalculationRequest(BaseModel):
     )
     averaging_mode: Literal["point", "plurimensile_mean"] = Field(
         default="point",
-        description="Modalità calcolo: point (puntuale) | plurimensile_mean (normalizzazione base 100 + media periodo SAL)",
+        description=(
+            "Modalità calcolo: point (puntuale) | "
+            "plurimensile_mean (normalizzazione base 100 + media periodo SAL)"
+        ),
     )
 
 

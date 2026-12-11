@@ -1050,7 +1050,8 @@ def calculate_price_revision(
                 step_details["raccordo_base"] = base_link.to_dict()
                 c_val = base_link.coefficient
                 res_text = (
-                    f"Indice base: {_fmt_num(base_value)}, Indice confronto: {_fmt_num(comp_value)} "
+                    f"Indice base: {_fmt_num(base_value)}, "
+                    f"Indice confronto: {_fmt_num(comp_value)} "
                     f"(omogeneizzato a base 2015: {_fmt_num(effective_comp)}, "
                     f"coeff. {_fmt_num(c_val, 4)})"
                 )
@@ -1170,16 +1171,20 @@ def calculate_price_revision(
             + " + ".join(terms)
             + f" = {_fmt_num(variation_w, 4)}%"
         )
+        comp_formula = (
+            "Ĩi,t = (Ii,t / Ii,0) × 100; "
+            "Īi = media(100, ..., Ĩi,SAL); Vt = Σ(wi/100)·(Īi − 100)"
+        )
         steps.append(
             {
                 "step": 1,
                 "description": "Normalizzazione a base 100 e media plurimensile SAL (composito)",
-                "formula": "Ĩi,t = (Ii,t / Ii,0) × 100; Īi = media(100, ..., Ĩi,SAL); Vt = Σ(wi/100)·(Īi − 100)",
+                "formula": comp_formula,
                 "calculation": calculation_display,
                 "details": {
                     "componenti": components,
                     "modalita": "SAL plurimensile (normalizzazione base 100 + media periodo)",
-                    "formula": "Ĩi,t = (Ii,t / Ii,0) × 100; Īi = media(100, ..., Ĩi,SAL); Vt = Σ(wi/100)·(Īi − 100)",
+                    "formula": comp_formula,
                     "periodo_base": base_period.isoformat(),
                     "indice_sintetico_base": 100.0,
                     "periodo_confronto": comparison_period.isoformat(),
@@ -1187,7 +1192,10 @@ def calculate_price_revision(
                     "component_details": comp_details,
                     "calculation": calculation_display,
                 },
-                "result": f"Base: 100, Media ponderata periodo: {_fmt_num(comp_value, 4)} (Vt = {_fmt_num(variation_w, 4)}%)",
+                "result": (
+                    f"Base: 100, Media ponderata periodo: {_fmt_num(comp_value, 4)} "
+                    f"(Vt = {_fmt_num(variation_w, 4)}%)"
+                ),
             }
         )
 
@@ -1319,8 +1327,8 @@ def calculate_price_revision(
             f"= {_fmt_num(variation)}%"
             if index_type == "single" and base_link.applied
             else (
-                f"(({_fmt_num(comp_value)} - {_fmt_num(base_value)}) / {_fmt_num(base_value)}) × 100 "
-                f"= {_fmt_num(variation)}%"
+                f"(({_fmt_num(comp_value)} - {_fmt_num(base_value)}) "
+                f"/ {_fmt_num(base_value)}) × 100 = {_fmt_num(variation)}%"
             )
         )
     steps.append(
