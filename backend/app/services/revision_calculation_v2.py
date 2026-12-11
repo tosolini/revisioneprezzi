@@ -387,6 +387,220 @@ def get_strict_index_observation(
     return obs.value, obs.ref_period
 
 
+def _expected_periods_in_range(
+    base_period: date, comparison_period: date, freq: str
+) -> list[date]:
+    """Genera la lista ordinata dei periodi attesi tra base_period e comparison_period inclusi."""
+    norm_freq = (freq or "monthly").lower()
+    if norm_freq == "yearly":
+        norm_freq = "annual"
+    start = _normalize_to_frequency(base_period, norm_freq)
+    end = _normalize_to_frequency(comparison_period, norm_freq)
+    if end < start:
+        return [start]
+
+    periods: list[date] = []
+    cur = start
+    while cur <= end:
+        periods.append(cur)
+        if norm_freq == "quarterly":
+            cur = _add_quarters(cur, 1)
+        elif norm_freq == "annual":
+            cur = date(cur.year + 1, 1, 1)
+        else:
+            cur = _add_months(cur, 1)
+    return periods
+
+
+def get_missing_strict_periods_in_range(
+    db: Session,
+    series_id: str,
+    base_period: date,
+    comparison_period: date,
+    frequency: str | None = None,
+) -> list[date]:
+    """Ritorna i periodi attesi nell'intervallo [base_period, comparison_period]
+    privi di osservazione definitiva esatta (usato per strict check SAL plurimensili)."""
+    freq = frequency
+    if freq is None:
+        freq = _resolve_series_frequency(db, series_id)
+    else:
+        freq = freq.lower()
+        if freq == "yearly":
+            freq = "annual"
+    expected = _expected_periods_in_range(base_period, comparison_period, freq)
+    if not expected:
+        return []
+    rows = (
+        db.query(IndexObservation.ref_period)
+        .filter(
+            IndexObservation.series_id == series_id,
+            IndexObservation.ref_period >= expected[0],
+            IndexObservation.ref_period <= expected[-1],
+            IndexObservation.is_definitive.is_(True),
+        )
+        .all()
+    )
+    present = {r[0] for r in rows}
+    return [p for p in expected if p not in present]
+
+
+def _calculate_plurimensile_series(
+    db: Session,
+    series_id: str,
+    base_period: date,
+    comparison_period: date,
+    freq: str | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Calcola normalizzazione a base 100 in base_period e media aritmetica
+    sul periodo [base_period, comparison_period] per una singola serie.
+
+    - Il primo indice (base_period) viene normalizzato a 100.
+    - Ogni periodo successivo t viene normalizzato come (I_t / I_0) * 100
+      (previo eventuale raccordo IndexBaseLink).
+    - La media del periodo è la media aritmetica di tutti i valori normalizzati
+      da t_0 (= 100) fino a t_SAL incluso.
+    """
+    resolved_freq = freq or _resolve_series_frequency(db, series_id)
+    if resolved_freq == "yearly":
+        resolved_freq = "annual"
+
+    expected = _expected_periods_in_range(base_period, comparison_period, resolved_freq)
+    norm_base = expected[0]
+    norm_comp = expected[-1]
+
+    # Recupera tutte le osservazioni definitive nell'intervallo
+    rows = (
+        db.query(IndexObservation)
+        .filter(
+            IndexObservation.series_id == series_id,
+            IndexObservation.ref_period >= norm_base,
+            IndexObservation.ref_period <= norm_comp,
+            IndexObservation.is_definitive.is_(True),
+        )
+        .order_by(IndexObservation.ref_period.asc())
+        .all()
+    )
+    obs_by_period: dict[date, float] = {r.ref_period: float(r.value) for r in rows}
+
+    # Verifica/fallback per base_period e comparison_period
+    base_raw = obs_by_period.get(norm_base)
+    used_base = norm_base
+    base_exact = base_raw is not None
+    if base_raw is None:
+        base_raw, used_base_fb, base_exact = _get_index_observation(
+            db, series_id, base_period, resolved_freq
+        )
+        if used_base_fb is not None:
+            used_base = used_base_fb
+
+    comp_raw = obs_by_period.get(norm_comp)
+    used_comp = norm_comp
+    comp_exact = comp_raw is not None
+    if comp_raw is None:
+        comp_raw, used_comp_fb, comp_exact = _get_index_observation(
+            db, series_id, comparison_period, resolved_freq
+        )
+        if used_comp_fb is not None:
+            used_comp = used_comp_fb
+
+    if base_raw is None or comp_raw is None:
+        missing_parts = []
+        if base_raw is None:
+            missing_parts.append(f"periodo base {base_period}")
+        if comp_raw is None:
+            missing_parts.append(f"periodo di confronto {comparison_period}")
+        return None, f"Indice {series_id} non trovato per {' e '.join(missing_parts)}"
+
+    if base_raw == 0:
+        return None, f"Valore base nullo (0) per la serie {series_id}"
+
+    # Costruisci la lista ordinata dei punti nell'intervallo
+    missing_periods: list[str] = []
+    raw_points: list[tuple[date, float]] = []
+    for p in expected:
+        if p in obs_by_period:
+            raw_points.append((p, obs_by_period[p]))
+        elif p == norm_base and base_raw is not None:
+            raw_points.append((used_base, float(base_raw)))
+            missing_periods.append(p.isoformat()[:7])
+        elif p == norm_comp and comp_raw is not None:
+            if used_comp != used_base:
+                raw_points.append((used_comp, float(comp_raw)))
+            missing_periods.append(p.isoformat()[:7])
+        else:
+            missing_periods.append(p.isoformat()[:7])
+
+    if not raw_points:
+        raw_points = [(used_base, float(base_raw))]
+        if used_comp != used_base:
+            raw_points.append((used_comp, float(comp_raw)))
+
+    # Raccordo base ISTAT + normalizzazione a base 100 sul primo indice
+    monthly_points: list[dict[str, Any]] = []
+    base_link_applied_any = False
+    last_link_info: BaseLinkInfo | None = None
+
+    for idx, (pt_date, pt_raw) in enumerate(raw_points):
+        if idx == 0:
+            eff_val = pt_raw
+            norm_val = 100.0
+            link = BaseLinkInfo(applied=False)
+        else:
+            link = resolve_base_link(db, series_id, base_period, pt_date, pt_raw)
+            eff_val = (
+                link.homogenized_comp_value
+                if link.applied and link.homogenized_comp_value is not None
+                else pt_raw
+            )
+            if link.applied:
+                base_link_applied_any = True
+                last_link_info = link
+            norm_val = (eff_val / float(base_raw)) * 100.0
+
+        delta_pct = norm_val - 100.0
+        monthly_points.append(
+            {
+                "period": pt_date.isoformat(),
+                "raw_value": _round(pt_raw, 4),
+                "homogenized_value": _round(eff_val, 4) if link.applied else None,
+                "normalized_value": _round(norm_val, 4),
+                "delta_percent": _round(delta_pct, 4),
+                "_exact_norm": norm_val,
+            }
+        )
+
+    mean_norm_exact = sum(pt["_exact_norm"] for pt in monthly_points) / len(monthly_points)
+    mean_norm_rounded = _round(mean_norm_exact, 4)
+    variation_rounded = _round(mean_norm_exact - 100.0, 4)
+
+    # Rimuovi chiave interna _exact_norm dai punti serializzati
+    clean_points = [
+        {k: v for k, v in pt.items() if k != "_exact_norm"} for pt in monthly_points
+    ]
+
+    return {
+        "series_id": series_id,
+        "frequency": resolved_freq,
+        "raw_base_value": _round(float(base_raw), 4),
+        "raw_comparison_value": _round(float(comp_raw), 4),
+        "normalized_base_value": 100.0,
+        "mean_normalized_value": mean_norm_rounded,
+        "mean_normalized_exact": mean_norm_exact,
+        "variation_percent": variation_rounded,
+        "periods_count": len(clean_points),
+        "expected_periods_count": len(expected),
+        "missing_periods": missing_periods,
+        "monthly_points": clean_points,
+        "used_base_period": used_base.isoformat() if used_base else None,
+        "used_comparison_period": used_comp.isoformat() if used_comp else None,
+        "base_exact": base_exact,
+        "comparison_exact": comp_exact,
+        "base_link_applied": base_link_applied_any,
+        "base_link_info": last_link_info,
+    }, None
+
+
 def calculate_period_coverage(
     db: Session,
     components: dict[str, float],
@@ -641,6 +855,7 @@ def calculate_price_revision(
     reference_date: date | None = None,
     threshold_override: float | None = None,
     recognition_override: float | None = None,
+    averaging_mode: Literal["point", "plurimensile_mean"] = "point",
 ) -> dict[str, Any]:
     """
     Calcola revisione prezzi secondo il nuovo schema semplificato
@@ -706,83 +921,277 @@ def calculate_price_revision(
     comp_value: float | None = None
     base_link = BaseLinkInfo(applied=False)
     effective_comp: float | None = None
+    plurimensile_detail: dict[str, Any] | None = None
+    pluri_variation_exact: float | None = None
     if index_type == "single":
         series_id = indices_config["single_series_id"]
         freq_single = _resolve_series_frequency(db, series_id)
-        base_value, used_base, base_exact = _get_index_observation(
-            db, series_id, base_period, freq_single
-        )
-        comp_value, used_comp, comp_exact = _get_index_observation(
-            db, series_id, comparison_period, freq_single
-        )
-
-        if base_value is None or comp_value is None:
-            missing_parts = []
-            if base_value is None:
-                missing_parts.append(f" Periodo base: {base_period}")
-            if comp_value is None:
-                missing_parts.append(f" Periodo di confronto: {comparison_period}")
-            return {
-                "error": (
-                    "La serie ISTAT selezionata non contiene dati definitivi per i periodi richiesti.\n"  # noqa: E501
-                    "\n"
-                    "Dati mancanti:"
-                    f"{''.join(missing_parts)}"
-                    f"\nSerie ISTAT: {series_id}\n"
-                    "\n"
-                    "Possibili cause:\n"
-                    "• Il periodo non è coperto dalla serie selezionata\n"
-                    "• Il dato esiste ma è provvisorio (non ancora certificato ISTAT)\n"
-                    "• La data inserita non corrisponde al formato atteso (AAAA-MM-01)\n"
-                    "\n"
-                    "Cosa fare:\n"
-                    "• Rivedere il Periodo base e il Periodo di confronto (step 5)\n"
-                    "• Scegliere una serie ISTAT diversa (step 4)\n"
-                    "• Se il problema persiste, contattare l'amministratore"
-                ),
+        if averaging_mode == "plurimensile_mean":
+            pluri, pluri_err = _calculate_plurimensile_series(
+                db, series_id, base_period, comparison_period, freq_single
+            )
+            if pluri_err or pluri is None:
+                return {
+                    "error": pluri_err or "Errore nel calcolo della media plurimensile",
+                    "series_id": series_id,
+                    "base_period": base_period.isoformat(),
+                    "comparison_period": comparison_period.isoformat(),
+                }
+            base_value = 100.0
+            comp_value = pluri["mean_normalized_value"]
+            effective_comp = pluri["mean_normalized_exact"]
+            pluri_variation_exact = pluri["variation_percent"]
+            if pluri["base_link_info"] is not None:
+                base_link = pluri["base_link_info"]
+            plurimensile_detail = {
+                "averaging_mode": "plurimensile_mean",
                 "series_id": series_id,
-                "base_period": base_period.isoformat(),
-                "comparison_period": comparison_period.isoformat(),
+                "raw_base_value": pluri["raw_base_value"],
+                "raw_comparison_value": pluri["raw_comparison_value"],
+                "normalized_base_value": 100.0,
+                "mean_normalized_value": pluri["mean_normalized_value"],
+                "periods_count": pluri["periods_count"],
+                "expected_periods_count": pluri["expected_periods_count"],
+                "missing_periods": pluri["missing_periods"],
+                "monthly_points": pluri["monthly_points"],
             }
-
-        base_link = resolve_base_link(
-            db, series_id, base_period, comparison_period, comp_value
-        )
-        effective_comp = (
-            base_link.homogenized_comp_value if base_link.applied else comp_value
-        )
-
-        step_details: dict[str, Any] = {
-            "serie": series_id,
-            "periodo_base": base_period.isoformat(),
-            "valore_base": base_value,
-            "periodo_confronto": comparison_period.isoformat(),
-            "valore_confronto": comp_value,
-        }
-        if base_link.applied:
-            step_details["valore_confronto_omogeneizzato"] = effective_comp
-            step_details["raccordo_base"] = base_link.to_dict()
-            c_val = base_link.coefficient
+            norm_terms = " + ".join(
+                _fmt_num(pt["normalized_value"], 4) for pt in pluri["monthly_points"]
+            )
+            p_start = pluri["monthly_points"][0]["period"][:7]
+            p_end = pluri["monthly_points"][-1]["period"][:7]
+            calc_mean_str = (
+                f"Media({p_start}..{p_end}) = ({norm_terms}) / {pluri['periods_count']} "
+                f"= {_fmt_num(comp_value, 4)}"
+            )
+            step_details = {
+                "serie": series_id,
+                "modalita": "SAL plurimensile (normalizzazione base 100 + media periodo)",
+                "formula": "Ĩ_t = (I_t / I_0) × 100; Media = (100 + Σ Ĩ_t) / N",
+                "periodo_base": base_period.isoformat(),
+                "valore_base_grezzo": pluri["raw_base_value"],
+                "valore_base": 100.0,
+                "periodo_confronto": comparison_period.isoformat(),
+                "valore_confronto_grezzo": pluri["raw_comparison_value"],
+                "valore_confronto": comp_value,
+                "periodi_inclusi_media": pluri["periods_count"],
+                "calculation": calc_mean_str,
+                "monthly_points": pluri["monthly_points"],
+            }
+            if base_link.applied:
+                step_details["raccordo_base"] = base_link.to_dict()
             res_text = (
-                f"Indice base: {_fmt_num(base_value)}, Indice confronto: {_fmt_num(comp_value)} "
-                f"(omogeneizzato a base 2015: {_fmt_num(effective_comp)}, "
-                f"coeff. {_fmt_num(c_val, 4)})"
+                f"Base normalizzata: 100 (grezzo {_fmt_num(pluri['raw_base_value'])}), "
+                f"Media periodo ({pluri['periods_count']} rilevazioni): {_fmt_num(comp_value, 4)}"
+            )
+            steps.append(
+                {
+                    "step": 1,
+                    "description": "Normalizzazione a base 100 e media plurimensile SAL",
+                    "formula": "Ĩ_t = (I_t / I_0) × 100; Media = (100 + Σ Ĩ_t) / N",
+                    "calculation": calc_mean_str,
+                    "details": step_details,
+                    "result": res_text,
+                }
             )
         else:
-            res_text = (
-                f"Indice base: {_fmt_num(base_value)}, Indice confronto: {_fmt_num(comp_value)}"
+            base_value, used_base, base_exact = _get_index_observation(
+                db, series_id, base_period, freq_single
+            )
+            comp_value, used_comp, comp_exact = _get_index_observation(
+                db, series_id, comparison_period, freq_single
             )
 
+            if base_value is None or comp_value is None:
+                missing_parts = []
+                if base_value is None:
+                    missing_parts.append(f" Periodo base: {base_period}")
+                if comp_value is None:
+                    missing_parts.append(f" Periodo di confronto: {comparison_period}")
+                return {
+                    "error": (
+                        "La serie ISTAT selezionata non contiene dati definitivi per i periodi richiesti.\n"  # noqa: E501
+                        "\n"
+                        "Dati mancanti:"
+                        f"{''.join(missing_parts)}"
+                        f"\nSerie ISTAT: {series_id}\n"
+                        "\n"
+                        "Possibili cause:\n"
+                        "• Il periodo non è coperto dalla serie selezionata\n"
+                        "• Il dato esiste ma è provvisorio (non ancora certificato ISTAT)\n"
+                        "• La data inserita non corrisponde al formato atteso (AAAA-MM-01)\n"
+                        "\n"
+                        "Cosa fare:\n"
+                        "• Rivedere il Periodo base e il Periodo di confronto (step 5)\n"
+                        "• Scegliere una serie ISTAT diversa (step 4)\n"
+                        "• Se il problema persiste, contattare l'amministratore"
+                    ),
+                    "series_id": series_id,
+                    "base_period": base_period.isoformat(),
+                    "comparison_period": comparison_period.isoformat(),
+                }
+
+            base_link = resolve_base_link(
+                db, series_id, base_period, comparison_period, comp_value
+            )
+            effective_comp = (
+                base_link.homogenized_comp_value if base_link.applied else comp_value
+            )
+
+            step_details = {
+                "serie": series_id,
+                "periodo_base": base_period.isoformat(),
+                "valore_base": base_value,
+                "periodo_confronto": comparison_period.isoformat(),
+                "valore_confronto": comp_value,
+            }
+            if base_link.applied:
+                step_details["valore_confronto_omogeneizzato"] = effective_comp
+                step_details["raccordo_base"] = base_link.to_dict()
+                c_val = base_link.coefficient
+                res_text = (
+                    f"Indice base: {_fmt_num(base_value)}, Indice confronto: {_fmt_num(comp_value)} "
+                    f"(omogeneizzato a base 2015: {_fmt_num(effective_comp)}, "
+                    f"coeff. {_fmt_num(c_val, 4)})"
+                )
+            else:
+                res_text = (
+                    f"Indice base: {_fmt_num(base_value)}, Indice confronto: {_fmt_num(comp_value)}"
+                )
+
+            steps.append(
+                {
+                    "step": 1,
+                    "description": "Recupero indici ISTAT",
+                    "details": step_details,
+                    "result": res_text,
+                }
+            )
+
+    elif averaging_mode == "plurimensile_mean":  # composite + plurimensile_mean
+        components = indices_config["components"] or {}
+        total_weight = sum(components.values())
+        if abs(total_weight - 100.0) > 0.01:
+            return {
+                "error": "Errori nel calcolo media plurimensile composita",
+                "comparison_errors": [
+                    f"I pesi devono sommarsi a 100% (attuale: {total_weight}%)"
+                ],
+            }
+        freq_by_id = _freq_batch(db, list(components.keys()))
+        comp_pluri_rows: list[dict[str, Any]] = []
+        comp_errors: list[str] = []
+        weighted_mean_exact = 0.0
+        weighted_var_sum = 0.0
+        comp_details = []
+        for sid, weight in components.items():
+            pluri, pluri_err = _calculate_plurimensile_series(
+                db, sid, base_period, comparison_period, freq_by_id.get(sid, "monthly")
+            )
+            if pluri_err or pluri is None:
+                comp_errors.append(pluri_err or f"Errore serie {sid}")
+                continue
+            contribution = _round((weight / 100.0) * pluri["variation_percent"], 4)
+            weighted_mean_exact += (weight / 100.0) * pluri["mean_normalized_exact"]
+            weighted_var_sum += contribution
+            link_info = pluri["base_link_info"]
+            comp_details.append(
+                {
+                    "series_id": sid,
+                    "weight": weight,
+                    "base_value": 100.0,
+                    "raw_base_value": pluri["raw_base_value"],
+                    "comparison_value": pluri["mean_normalized_value"],
+                    "raw_comparison_value": pluri["raw_comparison_value"],
+                    "homogenized_comparison_value": None,
+                    "base_link_applied": pluri["base_link_applied"],
+                    "base_link_coefficient": link_info.coefficient if link_info else None,
+                    "base_link_note": link_info.note if link_info else None,
+                    "variation_percent": pluri["variation_percent"],
+                    "contribution_percent": contribution,
+                    "used_base_period": pluri["used_base_period"],
+                    "used_comparison_period": pluri["used_comparison_period"],
+                    "base_exact": pluri["base_exact"],
+                    "comparison_exact": pluri["comparison_exact"],
+                    "missing_base_months": [],
+                    "missing_comparison_months": pluri["missing_periods"],
+                }
+            )
+            comp_pluri_rows.append(
+                {
+                    "series_id": sid,
+                    "weight": weight,
+                    "raw_base_value": pluri["raw_base_value"],
+                    "raw_comparison_value": pluri["raw_comparison_value"],
+                    "normalized_base_value": 100.0,
+                    "mean_normalized_value": pluri["mean_normalized_value"],
+                    "variation_percent": pluri["variation_percent"],
+                    "periods_count": pluri["periods_count"],
+                    "expected_periods_count": pluri["expected_periods_count"],
+                    "missing_periods": pluri["missing_periods"],
+                    "monthly_points": pluri["monthly_points"],
+                }
+            )
+        if comp_errors:
+            return {
+                "error": "Errori nel calcolo media plurimensile composita",
+                "comparison_errors": comp_errors,
+            }
+        base_value = 100.0
+        comp_value = _round(weighted_mean_exact, 4)
+        variation_w = _round(weighted_var_sum, 4)
+        pluri_variation_exact = variation_w
+        weighted_component_variations = comp_details
+        plurimensile_detail = {
+            "averaging_mode": "plurimensile_mean",
+            "normalized_base_value": 100.0,
+            "mean_normalized_value": comp_value,
+            "components": comp_pluri_rows,
+        }
+        comp_mean_lines = []
+        for c in comp_pluri_rows:
+            c_terms = " + ".join(
+                _fmt_num(pt["normalized_value"], 4) for pt in c["monthly_points"]
+            )
+            c_start = c["monthly_points"][0]["period"][:7]
+            c_end = c["monthly_points"][-1]["period"][:7]
+            comp_mean_lines.append(
+                f"{c['series_id']} ({_fmt_num(c['weight'])}%): "
+                f"Media({c_start}..{c_end}) = ({c_terms}) / {c['periods_count']} "
+                f"= {_fmt_num(c['mean_normalized_value'], 4)}"
+            )
+        terms = [
+            f"({_fmt_num(d['weight'] / 100, 2)})×{_fmt_num(d['variation_percent'], 4)}"
+            for d in comp_details
+        ]
+        calculation_display = (
+            " | ".join(comp_mean_lines)
+            + " | Vt = "
+            + " + ".join(terms)
+            + f" = {_fmt_num(variation_w, 4)}%"
+        )
         steps.append(
             {
                 "step": 1,
-                "description": "Recupero indici ISTAT",
-                "details": step_details,
-                "result": res_text,
+                "description": "Normalizzazione a base 100 e media plurimensile SAL (composito)",
+                "formula": "Ĩi,t = (Ii,t / Ii,0) × 100; Īi = media(100, ..., Ĩi,SAL); Vt = Σ(wi/100)·(Īi − 100)",
+                "calculation": calculation_display,
+                "details": {
+                    "componenti": components,
+                    "modalita": "SAL plurimensile (normalizzazione base 100 + media periodo)",
+                    "formula": "Ĩi,t = (Ii,t / Ii,0) × 100; Īi = media(100, ..., Ĩi,SAL); Vt = Σ(wi/100)·(Īi − 100)",
+                    "periodo_base": base_period.isoformat(),
+                    "indice_sintetico_base": 100.0,
+                    "periodo_confronto": comparison_period.isoformat(),
+                    "indice_sintetico_confronto": comp_value,
+                    "component_details": comp_details,
+                    "calculation": calculation_display,
+                },
+                "result": f"Base: 100, Media ponderata periodo: {_fmt_num(comp_value, 4)} (Vt = {_fmt_num(variation_w, 4)}%)",
             }
         )
 
-    else:  # composite
+    else:  # composite (point)
         components = indices_config["components"] or {}
 
         method = indices_config.get("method", "weighted_values")
@@ -878,10 +1287,14 @@ def calculate_price_revision(
     )
 
     # 3. Calcola variazione percentuale
-    if method == "weighted_variations":
+    if averaging_mode == "plurimensile_mean" and pluri_variation_exact is not None:
+        variation = pluri_variation_exact
+        comp_calc = comp_value
+    elif method == "weighted_variations":
         # variation_w è definito solo in ramo composite+weighted_variations; fallback difensivo
         assert variation_w is not None, "variation_w deve essere calcolata per weighted_variations"
         variation = variation_w
+        comp_calc = comp_value
     else:
         assert base_value is not None and comp_value is not None and base_value != 0
         comp_calc = (
@@ -892,20 +1305,24 @@ def calculate_price_revision(
         variation = ((comp_calc - base_value) / base_value) * 100
         variation = _round(variation, 4)
 
-    formula_str = (
-        f"(({_fmt_num(comp_calc)} - {_fmt_num(base_value)}) / {_fmt_num(base_value)}) × 100"
-        if index_type == "single" and base_link.applied
-        else "((I_confronto - I_base) / I_base) × 100"
-    )
-    calc_str = (
-        f"(({_fmt_num(comp_calc)} - {_fmt_num(base_value)}) / {_fmt_num(base_value)}) × 100 "
-        f"= {_fmt_num(variation)}%"
-        if index_type == "single" and base_link.applied
-        else (
-            f"(({_fmt_num(comp_value)} - {_fmt_num(base_value)}) / {_fmt_num(base_value)}) × 100 "
-            f"= {_fmt_num(variation)}%"
+    if averaging_mode == "plurimensile_mean":
+        formula_str = "((Media_normalizzata - 100) / 100) × 100"
+        calc_str = f"(({_fmt_num(comp_value, 4)} - 100) / 100) × 100 = {_fmt_num(variation)}%"
+    else:
+        formula_str = (
+            f"(({_fmt_num(comp_calc)} - {_fmt_num(base_value)}) / {_fmt_num(base_value)}) × 100"
+            if index_type == "single" and base_link.applied
+            else "((I_confronto - I_base) / I_base) × 100"
         )
-    )
+        calc_str = (
+            f"(({_fmt_num(comp_calc)} - {_fmt_num(base_value)}) / {_fmt_num(base_value)}) × 100 "
+            f"= {_fmt_num(variation)}%"
+            if index_type == "single" and base_link.applied
+            else (
+                f"(({_fmt_num(comp_value)} - {_fmt_num(base_value)}) / {_fmt_num(base_value)}) × 100 "
+                f"= {_fmt_num(variation)}%"
+            )
+        )
     steps.append(
         {
             "step": 2,
@@ -958,6 +1375,8 @@ def calculate_price_revision(
             "base_link_details": base_link_details,
             "variation_percent": variation,
             "weighted_component_variations": weighted_component_variations,
+            "averaging_mode": averaging_mode,
+            "plurimensile_detail": plurimensile_detail,
             "period_evidence": period_evidence,
             "threshold_percent": threshold,
             "threshold_exceeded": False,
@@ -1029,6 +1448,8 @@ def calculate_price_revision(
         "comparison_value": comp_value,
         "variation_percent": variation,
         "weighted_component_variations": weighted_component_variations,
+        "averaging_mode": averaging_mode,
+        "plurimensile_detail": plurimensile_detail,
         "period_evidence": period_evidence,
         "threshold_percent": threshold,
         "threshold_exceeded": True,
@@ -1069,6 +1490,7 @@ def calculate_multi_component_revision(
     reference_date: date | None = None,
     threshold_override: float | None = None,
     recognition_override: float | None = None,
+    averaging_mode: Literal["point", "plurimensile_mean"] = "point",
 ) -> dict[str, Any]:
     """
     Calcolo revisione per contratti multi-componente (Art. 13 - Appalti multi-oggetto)
@@ -1105,6 +1527,7 @@ def calculate_multi_component_revision(
             reference_date=effective_ref_date,
             threshold_override=threshold_override,
             recognition_override=recognition_override,
+            averaging_mode=averaging_mode,
         )
 
         if "error" in result:

@@ -470,20 +470,29 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
           <div>
-            <p style={labelStyle}>Indice Sintetico Base</p>
+            <p style={labelStyle}>
+              {data.averaging_mode === 'plurimensile_mean' ? 'Indice Base Normalizzato' : 'Indice Sintetico Base'}
+            </p>
             <p style={{ fontSize: 36, fontWeight: 700, color: 'var(--color-primary)', margin: 0 }}>
               {data.synthetic_index_base != null
                 ? formatItNumber(data.synthetic_index_base, { decimals: 2 })
                 : 'N/A'
               }
             </p>
+            {data.averaging_mode === 'plurimensile_mean' && data.plurimensile_detail?.raw_base_value != null && (
+              <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
+                Valore ISTAT grezzo: {formatItNumber(data.plurimensile_detail.raw_base_value, { decimals: 2 })} → base 100
+              </p>
+            )}
           </div>
 
           <div>
-            <p style={labelStyle}>Indice Sintetico Confronto</p>
+            <p style={labelStyle}>
+              {data.averaging_mode === 'plurimensile_mean' ? 'Media Indice Periodo SAL' : 'Indice Sintetico Confronto'}
+            </p>
             <p style={{ fontSize: 36, fontWeight: 700, color: 'var(--color-text-info)', margin: 0 }}>
               {data.synthetic_index_comparison != null
-                ? formatItNumber(data.synthetic_index_comparison, { decimals: 2 })
+                ? formatItNumber(data.synthetic_index_comparison, { decimals: data.averaging_mode === 'plurimensile_mean' ? 4 : 2 })
                 : 'N/A'
               }
             </p>

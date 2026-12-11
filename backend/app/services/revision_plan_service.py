@@ -18,12 +18,54 @@ from app.models.revision_result import RevisionResult
 from app.models.wizard_answer import WizardAnswer
 from app.services.revision_calculation_v2 import (
     calculate_price_revision,
+    get_missing_strict_periods_in_range,
     get_strict_index_observation,
 )
 from app.services.sdmx_backfill import build_sdmx_url
 
 FREQ_MONTHS = {"monthly": 1, "quarterly": 3, "semiannual": 6, "annual": 12}
+PLURIMENSILE_FREQUENCIES = {"quarterly", "semiannual", "annual"}
 MAX_CYCLES = 240
+
+
+def is_plurimensile_frequency(frequency: str | None) -> bool:
+    """Ritorna True per frequenze plurimensili (trimestrale/semestrale/annuale)."""
+    return (frequency or "").lower() in PLURIMENSILE_FREQUENCIES
+
+
+def _wizard_averaging_mode(db: Session, case_id: Any) -> str:
+    """Legge eventuale averaging_mode salvato in wizard_v2_state."""
+    wa = (
+        db.query(WizardAnswer)
+        .filter(
+            WizardAnswer.case_id == case_id,
+            WizardAnswer.step == 0,
+            WizardAnswer.field_key == "wizard_v2_state",
+        )
+        .first()
+    )
+    if not wa or not wa.field_value:
+        return "point"
+    try:
+        state = json.loads(wa.field_value)
+    except (json.JSONDecodeError, TypeError):
+        return "point"
+    if not isinstance(state, dict):
+        return "point"
+    mode = state.get("averaging_mode")
+    if mode in ("point", "plurimensile_mean"):
+        return mode
+    res = state.get("result")
+    if isinstance(res, dict) and res.get("averaging_mode") in ("point", "plurimensile_mean"):
+        return str(res["averaging_mode"])
+    return "point"
+
+
+def resolve_plan_averaging_mode(db: Session, plan: RevisionPlan | None, case_id: Any) -> str:
+    """Determina la modalità di calcolo (point | plurimensile_mean) per i cicli del piano."""
+    if plan and is_plurimensile_frequency(plan.frequency):
+        return "plurimensile_mean"
+    return _wizard_averaging_mode(db, case_id)
 
 
 def _add_months(d: date, months: int) -> date:
@@ -274,8 +316,22 @@ def cycle_strict_check(
         series_ids = [s.series_id for s in cycle.plan.series]
 
     freq_map = {s.series_id: s.frequency for s in cycle.plan.series}
+    plurimensile = resolve_plan_averaging_mode(db, cycle.plan, cycle.case_id) == "plurimensile_mean"
     for sid in series_ids:
         freq = freq_map.get(sid)
+        if plurimensile:
+            missing = get_missing_strict_periods_in_range(
+                db, sid, cycle.base_period, cycle.comparison_period, freq
+            )
+            if missing:
+                preview = ", ".join(p.strftime("%Y-%m") for p in missing[:6])
+                if len(missing) > 6:
+                    preview += f" (+{len(missing) - 6})"
+                return (
+                    False,
+                    f"Dati definitivi mancanti per {sid} nella finestra plurimensile: {preview}",
+                )
+            continue
         base = get_strict_index_observation(db, sid, cycle.base_period, freq)
         comp = get_strict_index_observation(db, sid, cycle.comparison_period, freq)
         base_lbl = cycle.base_period.strftime("%Y-%m")
@@ -374,6 +430,7 @@ def calculate_cycle(
         db.commit()
         return {"status": "waiting_data", "reason": reason}
     works_pre_tol, pre_tol_ref_date, thr_ovr, rec_ovr = _works_pre_tol_context(db, cycle.case_id)
+    avg_mode = resolve_plan_averaging_mode(db, cycle.plan, cycle.case_id)
     result = calculate_price_revision(
         db=db,
         contract_type=contract_type,
@@ -385,6 +442,7 @@ def calculate_cycle(
         reference_date=pre_tol_ref_date,
         threshold_override=thr_ovr,
         recognition_override=rec_ovr,
+        averaging_mode=avg_mode,
     )
     if "error" in result:
         cycle.status = "waiting_data"
@@ -497,6 +555,7 @@ def recalculate_all_cycles(db: Session, case_id, default_amount: float | None = 
             works_pre_tol, pre_tol_ref_date, thr_ovr, rec_ovr = _works_pre_tol_context(
                 db, cyc.case_id
             )
+            avg_mode = resolve_plan_averaging_mode(db, plan, cyc.case_id)
             result = calculate_price_revision(
                 db=db,
                 contract_type=contract_type,
@@ -508,6 +567,7 @@ def recalculate_all_cycles(db: Session, case_id, default_amount: float | None = 
                 reference_date=pre_tol_ref_date,
                 threshold_override=thr_ovr,
                 recognition_override=rec_ovr,
+                averaging_mode=avg_mode,
             )
             if "error" in result:
                 cyc.status = "waiting_data"

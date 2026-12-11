@@ -58,7 +58,7 @@ Per i contratti di **Lavori**, il passaggio numero due propone la selezione dell
 
 ![](screenshots/cpv.jpeg)
 
-Il passaggio numero tre chiede l’importo su cui stiamo calcolando la rivalutazione e i riferimenti temporali (i pulsanti calendario sulle date permettono di selezionare rapidamente **anno** e **mese** cliccando sull'intestazione o usando le doppie frecce). Mentre il passaggio numero quattro è quello del controllo finale in vista del calcolo.
+Il passaggio numero tre chiede l’importo su cui stiamo calcolando la rivalutazione e i riferimenti temporali (i pulsanti calendario sulle date permettono di selezionare rapidamente **anno** e **mese** cliccando sull'intestazione o usando le doppie frecce). È inoltre disponibile l'opzione **"SAL plurimensile: normalizza primo indice a 100 e calcola media del periodo"** (Allegato II.2-bis, Tabella B, punti 3 e 6): quando attiva, il valore dell'indice al periodo base viene normalizzato a **100,00**, i mesi successivi vengono espressi come delta da 100 e il calcolo utilizza la media dell'intera finestra dal periodo base al periodo di confronto. Mentre il passaggio numero quattro è quello del controllo finale in vista del calcolo.
 
 Qui potremo trovarci davanti a due situazioni. Se abbiamo fatto l’approvvigionamento dei dati ISTAT, come spiegato all’inizio della guida, avremo tutto verde, in caso contrario verranno emessi degli allarmi, **NON BLOCCANTI**, che ci avvisano di una o più possibili criticità. Elencandole opportunamente nel merito del problema riscontrato.
 
@@ -80,7 +80,7 @@ Nella dashboard sarà inoltre possibile eliminare la pratica se lo riteniamo nec
 
 ## Revisione prezzi ricorrente
 
-Per i contratti di durata è possibile attivare la **revisione prezzi ricorrente** (mensile, trimestrale, semestrale o annuale). I periodi sono ancorati al mese di aggiudicazione: ogni ciclo confronta il mese di aggiudicazione con il mese di rilevazione del periodo, applicando la variazione cumulata all'importo del periodo.
+Per i contratti di durata è possibile attivare la **revisione prezzi ricorrente** (mensile, trimestrale, semestrale o annuale). I periodi sono ancorati al mese di aggiudicazione: per i piani **plurimensili** (trimestrale, semestrale, annuale) — o quando nel wizard è attiva l'opzione *SAL plurimensile (base 100 + media)* — il sistema normalizza automaticamente il primo indice a **100,00**, verifica la presenza dei dati definitivi su tutta la finestra $[t_0, t_{SAL}]$ e calcola ogni ciclo sulla media del periodo, mostrando nello Step 1 lo sviluppo della somma, la tabella mensile e il grafico dell'andamento rispetto alla media e alla soglia di attivazione (`3%` / `5%`).
 
 ### Attivazione
 

@@ -5,6 +5,7 @@ import {
   formatItPercent,
   normalizeLegacyItNumbers,
 } from '../utils/formatters'
+import PlurimensileTrendChart from './PlurimensileTrendChart'
 
 interface ComponentRow {
   series_id?: string
@@ -52,7 +53,7 @@ const renderCalcStepExtras = (step: CalcStepLike): React.ReactNode => {
     }
   }
   if (step.step === 1) {
-    for (const key of ['serie', 'periodo_base', 'valore_base', 'periodo_confronto', 'valore_confronto']) {
+    for (const key of ['serie', 'modalita', 'periodo_base', 'valore_base_grezzo', 'valore_base', 'periodo_confronto', 'valore_confronto_grezzo', 'valore_confronto', 'periodi_inclusi_media']) {
       if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
     }
     for (const key of ['used_base_period', 'used_comparison_period']) {
@@ -321,6 +322,70 @@ export default function CalculationResultSection({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {data.plurimensile_detail && (
+        <div style={{ marginTop: 20 }}>
+          <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
+            Dettaglio SAL Plurimensile (Base 100 e Media Periodo)
+          </p>
+          {(Array.isArray(data.plurimensile_detail.monthly_points)
+            ? [{ series_id: data.plurimensile_detail.series_id, weight: 100, raw_base_value: data.plurimensile_detail.raw_base_value, mean_normalized_value: data.plurimensile_detail.mean_normalized_value, monthly_points: data.plurimensile_detail.monthly_points, missing_periods: data.plurimensile_detail.missing_periods }]
+            : (data.plurimensile_detail.components || [])
+          ).map((comp: any, cIdx: number) => (
+            <div key={cIdx} style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 6 }}>
+                <strong>{comp.series_id || 'Serie'}</strong>
+                {comp.weight != null && data.plurimensile_detail.components ? ` (${formatItPercent(comp.weight, { maxDecimals: 2 })})` : ''}
+                {comp.raw_base_value != null ? ` · Valore base grezzo: ${formatItNumber(comp.raw_base_value)} → Base 100,00` : ''}
+                {comp.mean_normalized_value != null ? ` · Media periodo: ${formatItNumber(comp.mean_normalized_value, { decimals: 4 })}` : ''}
+                {Array.isArray(comp.missing_periods) && comp.missing_periods.length > 0 && (
+                  <span style={{ color: 'var(--color-text-warning)', marginLeft: 8 }}>
+                    (periodi assenti nella finestra: {comp.missing_periods.join(', ')})
+                  </span>
+                )}
+              </div>
+              {Array.isArray(comp.monthly_points) && comp.monthly_points.length > 1 && comp.mean_normalized_value != null && (
+                <PlurimensileTrendChart
+                  seriesId={comp.series_id}
+                  points={comp.monthly_points}
+                  meanNormalizedValue={comp.mean_normalized_value}
+                  thresholdPercent={data.threshold_percent}
+                />
+              )}
+              {Array.isArray(comp.monthly_points) && comp.monthly_points.length > 0 && (
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, border: '1px solid #e5e7eb' }}>
+                    <thead>
+                      <tr style={{ background: 'var(--color-bg-offset)' }}>
+                        <th style={thStyle}>Periodo</th>
+                        <th style={{ ...thStyle, textAlign: 'right' }}>Indice grezzo</th>
+                        <th style={{ ...thStyle, textAlign: 'right' }}>Indice Base 100</th>
+                        <th style={{ ...thStyle, textAlign: 'right' }}>Delta da 100</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {comp.monthly_points.map((pt: any, pIdx: number) => (
+                        <tr key={pIdx} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                          <td style={{ ...tdStyle, padding: '6px 16px', fontFamily: 'monospace' }}>{String(pt.period || '').slice(0, 7)}</td>
+                          <td style={{ ...tdStyle, padding: '6px 16px', textAlign: 'right', fontFamily: 'monospace' }}>
+                            {formatItNumber(pt.homogenized_value ?? pt.raw_value, { decimals: 2 })}
+                          </td>
+                          <td style={{ ...tdStyle, padding: '6px 16px', textAlign: 'right', fontFamily: 'monospace', fontWeight: pIdx === 0 ? 700 : 400 }}>
+                            {formatItNumber(pt.normalized_value, { decimals: 4 })}
+                          </td>
+                          <td style={{ ...tdStyle, padding: '6px 16px', textAlign: 'right', fontFamily: 'monospace' }}>
+                            {formatItPercent(pt.delta_percent, { decimals: 4, signed: true })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       )}
 

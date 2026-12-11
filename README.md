@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.4.0** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.4.1** — wizard a 5 passi + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,15 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.4.1
+
+- **Normalizzazione a Base 100 e Media Plurimensile SAL (Allegato II.2-bis, Tabella B, punti 3 e 6):**
+  - Nei calcoli SAL plurimensili (`averaging_mode="plurimensile_mean"`, attivo automaticamente sui cicli ricorrenti `quarterly`/`semiannual`/`annual` e selezionabile nello Step 3 del wizard anche per piani mensili o calcoli singoli), il primo indice al periodo base ($t_0$) viene normalizzato a **100,00**, ogni periodo successivo viene espresso in base 100 rispetto a $t_0$ ($\tilde{I}_t = \frac{I_t}{I_0} \times 100$, previo raccordo `IndexBaseLink` se applicabile) e la variazione è calcolata sulla **media aritmetica** dell'intera finestra $[t_0, t_{SAL}]$.
+  - Nei piani plurimensili, `cycle_strict_check` e `scheduler_service` verificano la presenza di dati ISTAT definitivi su **tutta la finestra** $[t_0, t_{SAL}]$ prima di consentire il calcolo del ciclo.
+- **Esplicitazione calcolo e grafico con soglia:**
+  - Lo Step 1 di *Dettaglio Calcolo Passo-Passo* mostra la formula e lo sviluppo esplicito della media su tutti i mesi della finestra, accompagnato dalla tabella di dettaglio mese per mese (UI e PDF) e da un **grafico interattivo** (`PlurimensileTrendChart.tsx`) con curva mensile in base 100, linea tratteggiata della media e tetto di riferimento della soglia di attivazione (`+3%` / `+5%`).
+- **Persistenza stato Wizard V2:** aggiunti `averaging_mode`, `recurrent_enabled` e `recurrent_frequency` a `WizardV2State` così i cicli ricorrenti ereditano correttamente la modalità base 100 + media.
 
 ## Novità nella 1.4.0
 

@@ -316,6 +316,31 @@ function renderCalculation(d: AnyRecord): AnyRecord[] {
     ]);
     out.push(pdfTable(['Step', 'Descrizione', 'Formula', 'Risultato'], rows, ['auto', '*', 'auto', 'auto']));
   }
+  if (d.plurimensile_detail) {
+    out.push({ text: 'Dettaglio SAL Plurimensile (Base 100 e Media Periodo)', style: 'sub', margin: [0, 6, 0, 4] });
+    const pd = d.plurimensile_detail as AnyRecord;
+    const comps: AnyRecord[] = Array.isArray(pd.monthly_points)
+      ? [{ series_id: pd.series_id, raw_base_value: pd.raw_base_value, mean_normalized_value: pd.mean_normalized_value, monthly_points: pd.monthly_points }]
+      : Array.isArray(pd.components)
+      ? pd.components
+      : [];
+    for (const c of comps) {
+      out.push({
+        text: `${str(c.series_id)} · Base grezzo: ${formatItNumber(c.raw_base_value)} → Base 100 · Media periodo: ${formatItNumber(c.mean_normalized_value, { decimals: 4 })}`,
+        fontSize: 9,
+        margin: [0, 2, 0, 2],
+      });
+      if (Array.isArray(c.monthly_points) && c.monthly_points.length > 0) {
+        const ptRows = (c.monthly_points as AnyRecord[]).map(pt => [
+          str(pt.period).slice(0, 7),
+          formatItNumber(pt.homogenized_value ?? pt.raw_value, { decimals: 2 }),
+          formatItNumber(pt.normalized_value, { decimals: 4 }),
+          formatItPercent(pt.delta_percent, { decimals: 4, signed: true }),
+        ]);
+        out.push(pdfTable(['Periodo', 'Indice grezzo', 'Base 100', 'Delta da 100'], ptRows, ['*', 'auto', 'auto', 'auto']));
+      }
+    }
+  }
   if (d.excess_percent != null || d.recognition_percent != null) {
     const cols = [];
     if (d.excess_percent != null) cols.push({ stack: [{ text: 'Quota eccedente', style: 'label' }, { text: formatItPercent(d.excess_percent, { decimals: 4 }), style: 'med' }] });
