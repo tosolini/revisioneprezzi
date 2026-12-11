@@ -69,6 +69,9 @@ class WizardV2State(BaseModel):
     comparison_period: str | None = None
     indices_config: IndicesConfigSchema | None = None
     result: dict | None = None
+    averaging_mode: str | None = None
+    recurrent_enabled: bool = False
+    recurrent_frequency: str | None = None
 
 
 class WizardV2Response(BaseModel):

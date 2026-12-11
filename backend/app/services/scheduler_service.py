@@ -13,10 +13,14 @@ from app.models.contract_context import ContractContext
 from app.models.revision_cycle import RevisionCycle
 from app.models.revision_plan import RevisionPlan
 from app.models.scheduler_run import SchedulerRun
-from app.services.revision_calculation_v2 import get_strict_index_observation
+from app.services.revision_calculation_v2 import (
+    get_missing_strict_periods_in_range,
+    get_strict_index_observation,
+)
 from app.services.revision_plan_service import (
     ensure_cycles,
     is_plan_ready,
+    resolve_plan_averaging_mode,
 )
 
 try:
@@ -115,15 +119,25 @@ def run_due(
                 # strict data check
                 components = {s.series_id: s.weight for s in plan.series}
                 freq_map = {s.series_id: s.frequency for s in plan.series}
+                plurimensile = (
+                    resolve_plan_averaging_mode(db, plan, plan.case_id) == "plurimensile_mean"
+                )
                 data_ok = True
                 missing: list[str] = []
                 for sid in components:
                     freq = freq_map.get(sid)
-                    base = get_strict_index_observation(db, sid, cyc.base_period, freq)
-                    comp = get_strict_index_observation(db, sid, cyc.comparison_period, freq)
-                    if base is None or comp is None:
-                        data_ok = False
-                        missing.append(sid)
+                    if plurimensile:
+                        if get_missing_strict_periods_in_range(
+                            db, sid, cyc.base_period, cyc.comparison_period, freq
+                        ):
+                            data_ok = False
+                            missing.append(sid)
+                    else:
+                        base = get_strict_index_observation(db, sid, cyc.base_period, freq)
+                        comp = get_strict_index_observation(db, sid, cyc.comparison_period, freq)
+                        if base is None or comp is None:
+                            data_ok = False
+                            missing.append(sid)
 
                 if not data_ok:
                     # incremental refresh: dedup by query id

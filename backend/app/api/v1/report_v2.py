@@ -395,7 +395,10 @@ def generate_report_v2(
     series_id = v2_indices_cfg.get("single_series_id") if v2_indices_cfg else None
     indices_data: dict = {"synthetic_index_base": None, "synthetic_index_comparison": None}
 
-    if series_id:
+    is_plurimensile = bool(
+        saved_result and saved_result.get("averaging_mode") == "plurimensile_mean"
+    )
+    if series_id and not is_plurimensile:
         base_period_str = base_period_val
         comp_period_str = comparison_period_val
         for period_str, key in [
@@ -420,6 +423,9 @@ def generate_report_v2(
         indices_data["synthetic_index_base"] = saved_result.get("base_value")
     if indices_data["synthetic_index_comparison"] is None and saved_result:
         indices_data["synthetic_index_comparison"] = saved_result.get("comparison_value")
+    if is_plurimensile and saved_result:
+        indices_data["averaging_mode"] = saved_result.get("averaging_mode")
+        indices_data["plurimensile_detail"] = saved_result.get("plurimensile_detail")
 
     # Ultimo risultato salvato: fonte primaria delle serie effettivamente usate
     q = db.query(RevisionResult).filter(RevisionResult.case_id == case_id)
@@ -536,6 +542,12 @@ def generate_report_v2(
             "base_link_details": saved_result.get("base_link_details") if saved_result else None,
             "homogenized_comparison_value": (
                 saved_result.get("homogenized_comparison_value") if saved_result else None
+            ),
+            "averaging_mode": (
+                saved_result.get("averaging_mode") if saved_result else None
+            ),
+            "plurimensile_detail": (
+                saved_result.get("plurimensile_detail") if saved_result else None
             ),
         }
     else:

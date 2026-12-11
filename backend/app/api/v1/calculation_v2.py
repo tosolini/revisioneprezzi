@@ -87,6 +87,13 @@ class CalculationRequest(BaseModel):
         le=100,
         description="Coefficiente personalizzato (regime D.Lgs. 50/2016)",
     )
+    averaging_mode: Literal["point", "plurimensile_mean"] = Field(
+        default="point",
+        description=(
+            "Modalità calcolo: point (puntuale) | "
+            "plurimensile_mean (normalizzazione base 100 + media periodo SAL)"
+        ),
+    )
 
 
 class MultiComponentRequest(BaseModel):
@@ -109,6 +116,7 @@ class MultiComponentRequest(BaseModel):
     reference_date: date | None = Field(default=None)
     threshold_percent_override: float | None = Field(default=None, ge=0, le=100)
     recognition_rate_percent_override: float | None = Field(default=None, ge=0, le=100)
+    averaging_mode: Literal["point", "plurimensile_mean"] = Field(default="point")
 
 
 def _raise_inverted_periods(base_period: date, comparison_period: date) -> None:
@@ -285,6 +293,7 @@ def calculate(request: CalculationRequest, db: Session = Depends(get_db)) -> dic
             reference_date=request.reference_date,
             threshold_override=request.threshold_percent_override,
             recognition_override=request.recognition_rate_percent_override,
+            averaging_mode=request.averaging_mode,
         )
 
         if "error" in result:
@@ -326,6 +335,7 @@ def calculate_multi_component(
             reference_date=request.reference_date,
             threshold_override=request.threshold_percent_override,
             recognition_override=request.recognition_rate_percent_override,
+            averaging_mode=request.averaging_mode,
         )
 
         if "error" in result:

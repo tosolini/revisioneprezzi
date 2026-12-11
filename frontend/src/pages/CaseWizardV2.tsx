@@ -153,6 +153,7 @@ interface WizardData {
   result?: CalcResultLike | null
   recurrent_enabled?: boolean
   recurrent_frequency?: string
+  averaging_mode?: 'point' | 'plurimensile_mean'
 }
 
 interface PracticeMeta {
@@ -1085,6 +1086,7 @@ export default function CaseWizardV2() {
     comparison_period: '',
     recurrent_enabled: false,
     recurrent_frequency: 'annual',
+    averaging_mode: 'point',
   })
   const [loading, setLoading] = useState(false)
   const [initialLoading, setInitialLoading] = useState(false)
@@ -1198,6 +1200,7 @@ export default function CaseWizardV2() {
           result: isRecord(s['result']) ? s['result'] as unknown as CalcResultLike : null,
           recurrent_enabled: s['recurrent_enabled'] === true,
           recurrent_frequency: typeof s['recurrent_frequency'] === 'string' ? s['recurrent_frequency'] : 'annual',
+          averaging_mode: s['averaging_mode'] === 'plurimensile_mean' ? 'plurimensile_mean' : 'point',
         })
         setCurrentStep(asNumber(s['current_step']) ?? 1)
         setInitialLoading(false)
@@ -2025,6 +2028,7 @@ export default function CaseWizardV2() {
             recognition_rate_percent_override: preTolRegime.regime === 'dlgs_50_2016'
               ? (data.pre_tol_recognition_override ?? preTolRegime.defaultRecognition)
               : null,
+            averaging_mode: data.averaging_mode ?? 'point',
           }),
         })
       } else if (data.contract_type === 'works' && data.tol_selections && data.tol_selections.length > 0) {
@@ -2048,6 +2052,7 @@ export default function CaseWizardV2() {
             base_period: data.base_period,
             comparison_period: data.comparison_period,
             indices_config: indicesConfig,
+            averaging_mode: data.averaging_mode ?? 'point',
           }),
         })
       } else if (data.cpv_selections.length > 0) {
@@ -2069,6 +2074,7 @@ export default function CaseWizardV2() {
               base_period: calcBasePeriod,
               comparison_period: calcComparisonPeriod,
               indices_config: indicesConfig,
+              averaging_mode: data.averaging_mode ?? 'point',
             }),
           })
         } else {
@@ -2094,6 +2100,7 @@ export default function CaseWizardV2() {
               base_period: calcBasePeriod,
               comparison_period: calcComparisonPeriod,
               components,
+              averaging_mode: data.averaging_mode ?? 'point',
             }),
           })
         }
@@ -2156,6 +2163,7 @@ export default function CaseWizardV2() {
             result,
             recurrent_enabled: data.recurrent_enabled ?? false,
             recurrent_frequency: data.recurrent_frequency ?? 'annual',
+            averaging_mode: data.averaging_mode ?? 'point',
           })
         })
       }
@@ -2272,7 +2280,7 @@ export default function CaseWizardV2() {
           return (() => {
             const step1 = (effective.steps ?? []).find((s: any) => s.step === 1)
             const d1 = step1?.details
-            return { ...sec, data: { ...secData, synthetic_index_base: (effective as any).base_value, synthetic_index_comparison: (effective as any).comparison_value, components: (effective as any).weighted_component_variations ?? null, component_details: d1 ? d1['component_details'] ?? null : null, calc_formula: d1 ? d1['formula'] ?? null : null, calc_math: d1 ? d1['calculation'] ?? null : null } }
+            return { ...sec, data: { ...secData, synthetic_index_base: (effective as any).base_value, synthetic_index_comparison: (effective as any).comparison_value, components: (effective as any).weighted_component_variations ?? null, component_details: d1 ? d1['component_details'] ?? null : null, calc_formula: d1 ? d1['formula'] ?? null : null, calc_math: d1 ? d1['calculation'] ?? null : null, averaging_mode: (effective as any).averaging_mode ?? (secData as any).averaging_mode ?? null, plurimensile_detail: (effective as any).plurimensile_detail ?? (secData as any).plurimensile_detail ?? null } }
           })()
         }
         if (title === 'Risultato Calcolo' && effective) {
@@ -2283,7 +2291,7 @@ export default function CaseWizardV2() {
             const hasBackendVariation = (secData as any).variation_percent != null
             if (hasBackendVariation) return sec
           }
-          return { ...sec, data: { variation_percent: (effective as any).variation_percent, threshold_exceeded: (effective as any).threshold_exceeded, threshold_percent: (effective as any).threshold_percent ?? (secData as any).threshold_percent ?? null, excess_percent: (effective as any).excess_percent ?? (secData as any).excess_percent ?? null, recognition_percent: (effective as any).recognition_percent ?? (secData as any).recognition_percent ?? null, revision_amount: (effective as any).revision_amount, revision_type: (effective as any).revision_type, formula_steps: (effective as any).steps || [], components: normalizeReportComponents((effective as any).components) ?? (secData as any).components ?? null } }
+          return { ...sec, data: { ...secData, variation_percent: (effective as any).variation_percent, threshold_exceeded: (effective as any).threshold_exceeded, threshold_percent: (effective as any).threshold_percent ?? (secData as any).threshold_percent ?? null, excess_percent: (effective as any).excess_percent ?? (secData as any).excess_percent ?? null, recognition_percent: (effective as any).recognition_percent ?? (secData as any).recognition_percent ?? null, revision_amount: (effective as any).revision_amount, revision_type: (effective as any).revision_type, formula_steps: (effective as any).steps || [], components: normalizeReportComponents((effective as any).components) ?? (secData as any).components ?? null, averaging_mode: (effective as any).averaging_mode ?? (secData as any).averaging_mode ?? null, plurimensile_detail: (effective as any).plurimensile_detail ?? (secData as any).plurimensile_detail ?? null } }
         }
         return sec
       })
@@ -3818,6 +3826,21 @@ export default function CaseWizardV2() {
                 )}
               </div>
 
+              {/* Modalità SAL plurimensile (normalizzazione base 100 + media periodo) */}
+              <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={data.averaging_mode === 'plurimensile_mean'}
+                    onChange={e => setDataField('averaging_mode', e.target.checked ? 'plurimensile_mean' : 'point')}
+                  />
+                  SAL plurimensile: normalizza primo indice a 100 e calcola media del periodo
+                </label>
+                <div style={{ marginTop: 6, fontSize: 12, color: 'var(--color-text-muted)' }}>
+                  Normalizza il valore dell&apos;indice al periodo base a 100, esprime i mesi successivi come delta da 100 e utilizza la media del periodo da base 100 al periodo di confronto (Allegato II.2-bis, Tabella B, punti 3 e 6).
+                </div>
+              </div>
+
               {/* Revisione ricorrente */}
               <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
                 <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
@@ -3829,21 +3852,28 @@ export default function CaseWizardV2() {
                   Revisione ricorrente (cicli periodici fino a fine contratto)
                 </label>
                 {data.recurrent_enabled && (
-                  <div style={{ marginTop: 10, display: 'flex', gap: 12, alignItems: 'center' }}>
-                    <label style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Frequenza:</label>
-                    <select
-                      value={data.recurrent_frequency || 'annual'}
-                      onChange={e => setDataField('recurrent_frequency', e.target.value)}
-                      style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
-                    >
-                      <option value="monthly">Mensile</option>
-                      <option value="quarterly">Trimestrale</option>
-                      <option value="semiannual">Semestrale</option>
-                      <option value="annual">Annuale</option>
-                    </select>
-                    <span style={{ fontSize: 11, color: 'var(--color-text-light)' }}>
-                      Richiede data termine contratto e query SDMX su tutte le serie.
-                    </span>
+                  <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <label style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Frequenza:</label>
+                      <select
+                        value={data.recurrent_frequency || 'annual'}
+                        onChange={e => setDataField('recurrent_frequency', e.target.value)}
+                        style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
+                      >
+                        <option value="monthly">Mensile</option>
+                        <option value="quarterly">Trimestrale</option>
+                        <option value="semiannual">Semestrale</option>
+                        <option value="annual">Annuale</option>
+                      </select>
+                      <span style={{ fontSize: 11, color: 'var(--color-text-light)' }}>
+                        Richiede data termine contratto e query SDMX su tutte le serie.
+                      </span>
+                    </div>
+                    {(data.recurrent_frequency || 'annual') !== 'monthly' && (
+                      <div style={{ fontSize: 12, color: 'var(--color-text-info)', background: 'var(--color-bg-info)', padding: '6px 10px', borderRadius: 6 }}>
+                        I cicli plurimensili (trimestrali/semestrali/annuali) applicano automaticamente la normalizzazione a base 100 sul primo indice e la media del periodo per ogni SAL.
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
