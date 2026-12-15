@@ -49,16 +49,21 @@ La schermata successiva ci porta alla scelta della tipologia di tipo di contratt
 
 Il passaggio numero due, per **Servizi, Forniture e Misti**, è quello relativo all’indicazione del CPV. Attraverso la procedura possiamo richiamarlo per numero o per descrizione. Se questo ricade dentro la classificazione prevista dalla legge, ovvero le tabelle D2 o D3, **compilerà automaticamente** i codici ATECO dal testo contrattuale. 
 
-Rimarrà in carico all’utente la ripartizione, se i codici sono più di uno, dei pesi in percentuale sulla suddivisione economica del contratto.
+Rimarrà in carico all’utente la ripartizione, se i codici sono più di uno, dei pesi in percentuale sulla suddivisione economica del contratto. Per contratti **Misti** con componente **Lavori + Servizi/Forniture** (Art. 1, c. 4), gestire le due componenti tramite pratiche separate (Lavori 3%/90% su TOL/SAL e Servizi/Forniture 5%/80% su CPV/Tabella D). Per CPV presenti in Tabella D è inoltre disponibile l'opzione **"Deroga motivata (Art. 11, c. 5)"** per scegliere un indice alternativo previsto nei documenti di gara.
 
-Per i contratti di **Lavori**, il passaggio numero due propone la selezione delle **TOL** (Tipologie Omogenee Lavorazioni, obbligatorie per le procedure avviate dalla pubblicazione del D.M. MIT 743/2026). Per bandi o affidamenti precedenti è disponibile l'opzione **“Procedura antecedente al D.M. MIT 743/2026 (senza TOL)”**, che consente di cercare e selezionare una serie ISTAT di riferimento oppure più serie ponderate (con somma dei pesi pari al 100%, se previste nei documenti di gara). In regime Pre-TOL, soglia e percentuale riconosciuta vengono determinate automaticamente in base al mese di aggiudicazione (periodo base):
+Per i contratti di **Lavori**, il passaggio numero due propone la selezione delle **TOL** (Tipologie Omogenee Lavorazioni della Tabella A: 9 TOL specializzate e 11 TOL generali, obbligatorie per le procedure avviate dalla pubblicazione del D.M. MIT 743/2026). Per `TOL.4`, `TOL.9`, `TOL.10`, `TOL.18` e `TOL.19`, il sistema ricorda al progettista di valutare la componente rifiuti tramite `TOL.20` (Art. 4, c. 4). Per bandi o affidamenti precedenti è disponibile l'opzione **“Procedura antecedente al D.M. MIT 743/2026 (senza TOL)”**, che consente di cercare e selezionare una serie ISTAT di riferimento oppure più serie ponderate (con somma dei pesi pari al 100%). In regime Pre-TOL, soglia e percentuale riconosciuta vengono determinate automaticamente in base alla **data di avvio della procedura** (Art. 16 — o in subordine dal mese di aggiudicazione):
 - **Dal 31/12/2024 al 26/04/2026** (post Correttivo D.Lgs. 209/2024): soglia **3%**, riconoscimento **90%** dell'eccedenza.
 - **Dal 01/07/2023 al 30/12/2024** (D.Lgs. 36/2023 testo originario): soglia **5%**, riconoscimento **80%** dell'eccedenza.
 - **Fino al 30/06/2023** (vecchio Codice D.Lgs. 50/2016): l'art. 60 D.Lgs. 36/2023 non si applica (prezzari regionali / L. 199/2025 art. 1, c. 490 o clausola art. 106), con possibilità di impostare soglia e percentuale riconosciuta.
 
 ![](screenshots/cpv.jpeg)
 
-Il passaggio numero tre chiede l’importo su cui stiamo calcolando la rivalutazione e i riferimenti temporali (i pulsanti calendario sulle date permettono di selezionare rapidamente **anno** e **mese** cliccando sull'intestazione o usando le doppie frecce). È inoltre disponibile l'opzione **"SAL plurimensile: normalizza primo indice a 100 e calcola media del periodo"** (Allegato II.2-bis, Tabella B, punti 3 e 6): quando attiva, il valore dell'indice al periodo base viene normalizzato a **100,00**, i mesi successivi vengono espressi come delta da 100 e il calcolo utilizza la media dell'intera finestra dal periodo base al periodo di confronto. Mentre il passaggio numero quattro è quello del controllo finale in vista del calcolo.
+Il passaggio numero tre varia in base alla natura dell'appalto:
+- **Per i Lavori (TOL e Pre-TOL — Allegato II.2-bis, Tabella B o alternativa Tabella C):** al Passo 2 (per gare con indici TOL) è possibile scegliere tra **Metodologia ordinaria — Tabella B** (Art. 5, c. 4: indice sintetico unico di progetto, con facoltà di escludere le TOL `< 4%`) e **Metodologia alternativa — Tabella C** (Art. 5, c. 5: motivata nella determina a contrarre e non modificabile in esecuzione; richiede l'inclusione di **tutte** le TOL anche $\le 4\%$ nell'indice di progetto $IS$ per verificare la soglia $\pm 3\%$, e il calcolo di uno specifico indice $IS_{SAL}$ sulle sole TOL rendicontate in ciascun SAL al netto degli oneri di sicurezza). Al Passo 3 si inserisce l'**Importo contrattuale lavori** e il **Mese di aggiudicazione (Base 100)** che fissa a **100,00** tutti gli indici coinvolti (salvo termine massimo ex Allegato I.3 in caso di proroga/sospensione). Ciascun importo `SAL_cp,x` è inserito comprensivo degli oneri di sicurezza e al lordo di recuperi e trattenute (Tabella B, p. 2 lett. b / Tabella C, p. 1 lett. f). Facoltativamente è possibile precompilare subito la **1ª SAL**. Nel passaggio 5 / **Report**, è possibile inserire, modificare, calcolare, approvare e stampare qualsiasi numero di **SAL** (mensili su singolo mese o plurimensili sulla media aritmetica a Base 100 dei soli mesi della specifica SAL, con arrotondamento del coefficiente alla 4ª cifra decimale *half-up*).
+- **Varianti in corso d'opera (Lavori TOL — Art. 7 Allegato II.2-bis):** dal pannello SAL è possibile registrare varianti **quantitative** (lett. a: ferme le TOL di progetto, rideterminazione dei soli pesi) o **qualitative** (lett. b: integrazione di nuove TOL e rideterminazione dei pesi), con data di approvazione, estremi atto ed eventuale nuovo importo contrattuale. Il nuovo indice sintetico si applica ai SAL successivi all'approvazione della variante (mantenendo invariate le somme già approvate sui SAL precedenti ai sensi dell'Art. 7, c. 2).
+- **Per Servizi, Forniture e Misti (Tabella D / Art. 13):** si inserisce l'importo assoggettabile (relativo alle prestazioni da eseguire dopo l'attivazione della clausola), il periodo base e il periodo di confronto, con possibilità di attivare **SAL plurimensile**, la modalità **Art. 13 lett. e)** per multi-CPV oppure la **revisione prezzi ricorrente** (cicli periodici fino a fine contratto).
+
+Al passaggio numero quattro viene effettuato il controllo finale sulla copertura delle serie ISTAT prima dell'apertura del Report.
 
 Qui potremo trovarci davanti a due situazioni. Se abbiamo fatto l’approvvigionamento dei dati ISTAT, come spiegato all’inizio della guida, avremo tutto verde, in caso contrario verranno emessi degli allarmi, **NON BLOCCANTI**, che ci avvisano di una o più possibili criticità. Elencandole opportunamente nel merito del problema riscontrato.
 
@@ -78,9 +83,62 @@ Sul fondo della schermata sarà possibile stampare o creare un PDF. La scheda un
 
 Nella dashboard sarà inoltre possibile eliminare la pratica se lo riteniamo necessario.
 
-## Revisione prezzi ricorrente
+## Guida passo-passo: Pratiche Lavori (TOL) e varianti operative
 
-Per i contratti di durata è possibile attivare la **revisione prezzi ricorrente** (mensile, trimestrale, semestrale o annuale). I periodi sono ancorati al mese di aggiudicazione: per i piani **plurimensili** (trimestrale, semestrale, annuale) — o quando nel wizard è attiva l'opzione *SAL plurimensile (base 100 + media)* — il sistema normalizza automaticamente il primo indice a **100,00**, verifica la presenza dei dati definitivi su tutta la finestra $[t_0, t_{SAL}]$ e calcola ogni ciclo sulla media del periodo, mostrando nello Step 1 lo sviluppo della somma, la tabella mensile e il grafico dell'andamento rispetto alla media e alla soglia di attivazione (`3%` / `5%`).
+Questa sezione riepiloga il flusso completo per una pratica di **Lavori** ai sensi dell'Allegato II.2-bis del D.Lgs. 36/2023 e del D.M. MIT 743/2026, evidenziando tutte le **varianti operative** disponibili in fase di impostazione ed esecuzione.
+
+### Passo 0 — Verifica indici TOL nel Catalogo ISTAT
+1. Apri **Indici ISTAT** dalla barra superiore e verifica la sezione **TOL (`145_362_DCSC_INDICITOL_1`)** (20 serie `FABABB101`–`FABABB120`).
+2. Se mancano query SDMX, usa **Popola query mancanti** e poi **Verifica e scarica in coda** (oppure **Aggiorna** sulle singole serie) così da avere tutte le osservazioni definitive fino all'ultimo mese pubblicato.
+
+### Passo 1 — Creazione pratica e Inquadramento
+1. Dalla **Dashboard** clicca **+ Nuova Pratica** (oppure **Duplica** su una pratica simile), inserisci almeno il titolo e opzionalmente CIG/CUP/Stazione Appaltante/Lotto/Operatore o carica un PDF/DOCX per il pre-riempimento locale.
+2. Nel **Passo 1** seleziona **Lavori** (`3%` soglia di attivazione / `90%` riconoscimento dell'eccedenza) e compila le date contrattuali (stipula, avvio esecuzione, termine, durata).
+   - *Nota contratti Misti (Art. 1, c. 4):* se l'appalto comprende sia Lavori sia Servizi/Forniture, crea **due pratiche distinte** (una Lavori 3%/90% su TOL/SAL e una Servizi/Forniture 5%/80% su CPV/Tabella D).
+
+### Passo 2 — Regime normativo, scelta TOL e Metodologia (Tabella B vs Tabella C)
+Al **Passo 2** scegli la variante operativa applicabile alla gara:
+
+1. **Regime ordinario TOL (gare dalla pubblicazione del D.M. MIT 743/2026)**
+   - Seleziona una o più **TOL** della Tabella A (9 specializzate + 11 generali) e imposta i relativi pesi percentuali (somma **100%**).
+   - **Allerta rifiuti `TOL.20` (Art. 4, c. 4):** se selezioni `TOL.4`, `TOL.9`, `TOL.10`, `TOL.18` o `TOL.19`, il sistema mostra un promemoria con il tasto rapido **+ Aggiungi TOL.20** per valutare gli oneri rifiuti.
+   - **Scelta della metodologia (Art. 5, Allegato II.2-bis):**
+     - **Metodologia ordinaria — Tabella B (Art. 5, c. 4):** calcola un unico indice sintetico di progetto $IS$. È facoltà del progettista **escludere le TOL con peso `< 4%`** (Art. 4, c. 3, lett. b), riproporzionando i pesi restanti.
+     - **Metodologia alternativa — Tabella C (Art. 5, c. 5):** richiede l'inserimento della **motivazione** (come da determina a contrarre) ed è **non modificabile in esecuzione**. In Tabella C **non è ammessa l'espunzione delle TOL $\le 4\%$**: tutte le TOL di progetto partecipano all'indice $IS$ per la verifica della soglia $\pm 3\%$, mentre la revisione di ciascun SAL usa un secondo indice $IS_{SAL}$ calcolato sulle sole TOL effettivamente rendicontate nel SAL.
+
+2. **Variante Pre-TOL (“Procedura antecedente al D.M. MIT 743/2026 (senza TOL)”)**
+   - Attiva la spunta dedicata per bandi o affidamenti anteriori al D.M. MIT 743/2026.
+   - Scegli una serie ISTAT di riferimento oppure più serie ponderate (somma **100%**), come i costi di costruzione (`ISTAT_CC_*`).
+   - La **data di avvio della procedura** (o in subordine il mese di aggiudicazione) imposta automaticamente soglia e riconoscimento (`3% / 90%` dal 31/12/2024; `5% / 80%` dal 01/07/2023 al 30/12/2024; avviso D.Lgs. 50/2016 con parametri personalizzabili fino al 30/06/2023).
+
+### Passo 3 e Passo 4 — Base 100, Importi e Controllo copertura
+1. Al **Passo 3** inserisci l'**Importo contrattuale lavori (€)** e il **Mese di aggiudicazione (Base 100)**, che normalizza a **100,00** tutti gli indici coinvolti (salvo eventuale termine massimo ex Allegato I.3). Facoltativamente puoi precompilare la **1ª SAL** (`SAL_cp,x` comprensivo degli oneri di sicurezza e al lordo di recuperi/trattenute).
+2. Al **Passo 4** verifica lo stato della copertura ISTAT: eventuali avvisi su mesi mancanti o provvisori non bloccano la creazione della pratica, ma segnalano cosa aggiornare prima del calcolo definitivo.
+
+### Passo 5 / Report — Gestione multi-SAL (Mensile vs Plurimensile)
+Nel **Pannello SAL Lavori** (accessibile da Passo 5, Report o Dashboard → **SAL**) gestisci l'avanzamento dell'intero appalto:
+1. **Aggiungi SAL (`+ Aggiungi SAL`):** indica etichetta, **Mese inizio** e **Mese fine** di maturazione e importo `SAL_cp,x (€)`.
+   - **Variante SAL mensile** (`Mese inizio == Mese fine`, Tabella B p. 6.a): confronta l'indice del singolo mese a Base 100 rispetto al mese di aggiudicazione.
+   - **Variante SAL plurimensile** ($\ge 2$ mesi, Tabella B p. 6.b): calcola automaticamente la **media aritmetica a Base 100** su tutti i mesi della finestra SAL (richiede dati definitivi per *tutti* i mesi della finestra), con arrotondamento del coefficiente alla 4ª cifra decimale (*half-up*).
+   - **Solo Tabella C — Ripartizione TOL nel SAL:** per ogni SAL compila il riquadro **Ripartizione TOL rendicontate nel SAL (netto costi sicurezza)** scegliendo tra inserimento a **importi (€)** o a **pesi (%)**. Il motore calcola sia $IS$ di progetto (che determina l'attivazione oltre $\pm 3\%$: se $IS$ è entro soglia, la revisione resta non attiva anche se $IS_{SAL}$ supera $\pm 3\%$) sia $IS_{SAL}$ per quantificare l'importo revisionale.
+2. **Stati e azioni sul SAL:**
+   - **In attesa dati** → clicca **Aggiorna SDMX e ricalcola** quando escono i nuovi indici ISTAT; **Ricalcola tutte** aggiorna tutti i SAL non approvati.
+   - **Calcolata** → verifica la scheda e clicca **Approva** inserendo il nominativo del responsabile. Un SAL approvato è **immutabile** (la riapertura richiede motivazione registrata in audit log). È inoltre disponibile **Annulla** con causale.
+   - *(Pratiche pre-refactor)* Se apri una vecchia pratica lavori con calcolo singolo, usa il pulsante di conversione in gestione **multi-SAL (Tabella B)** per continuare ad aggiungere nuovi SAL.
+
+### Varianti in corso d'opera (Art. 7 Allegato II.2-bis)
+Dal pannello **Varianti in corso d’opera (Art. 7)** (nella sezione SAL per pratiche TOL) clicca **+ Registra Variante**:
+1. **Variante quantitativa (Art. 7, c. 1, lett. a):**
+   - Mantiene ferme le TOL della configurazione precedente (in Tabella C le TOL esistenti restano bloccate) e consente di **rideterminare i pesi** (somma 100%) e l'eventuale **nuovo importo contrattuale**.
+2. **Variante qualitativa (Art. 7, c. 1, lett. b):**
+   - Richiede l'aggiunta di **almeno una nuova TOL** rispetto alla configurazione precedente, oltre alla rideterminazione dei pesi (somma 100%) e dell'eventuale nuovo importo contrattuale.
+3. **Applicazione ai SAL:**
+   - Compila **Data approvazione** ed estremi dell'atto. La variante si applica automaticamente ai SAL successivi alla data di approvazione; se necessario, in creazione/modifica SAL puoi forzare manualmente la configurazione applicata (**Forza variante / Originaria**).
+   - I SAL già **Approvati** restano invariati (Art. 7, c. 2); quelli non ancora approvati vengono ricalcolati automaticamente con il nuovo indice sintetico.
+
+## Revisione prezzi ricorrente (Servizi, Forniture e Misti)
+
+Per i contratti di durata di **Servizi, Forniture e Misti** è possibile attivare la **revisione prezzi ricorrente** (mensile, trimestrale, semestrale o annuale). Per i **Lavori** (TOL e Pre-TOL), invece, i singoli avanzamenti **SAL** vengono aggiunti e calcolati dinamicamente dalla scheda **Report** o dalla Dashboard (pulsante **“SAL”**). I periodi ricorrenti sono ancorati al mese di aggiudicazione: per i piani **plurimensili** (trimestrale, semestrale, annuale) — o quando nel wizard è attiva l'opzione *SAL plurimensile (base 100 + media)* — il sistema normalizza automaticamente il primo indice a **100,00**, verifica la presenza dei dati definitivi su tutta la finestra $[t_0, t_{SAL}]$ e calcola ogni ciclo sulla media del periodo, mostrando nello Step 1 lo sviluppo della somma, la tabella mensile e il grafico dell'andamento rispetto alla media e alla soglia di attivazione (`3%` / `5%`).
 
 ### Attivazione
 

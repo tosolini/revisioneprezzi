@@ -56,7 +56,31 @@ class CaseFile(Base):
     revision_plan = relationship(
         "RevisionPlan", back_populates="case_file", uselist=False, cascade="all, delete-orphan"
     )
+    works_sals = relationship(
+        "WorksSal",
+        back_populates="case_file",
+        cascade="all, delete-orphan",
+        order_by="WorksSal.sequence_no",
+    )
+    works_variants = relationship(
+        "WorksVariant",
+        back_populates="case_file",
+        cascade="all, delete-orphan",
+        order_by="WorksVariant.sequence_no",
+    )
 
     @property
     def has_revision_plan(self) -> bool:
         return self.revision_plan is not None
+
+    @property
+    def has_works_sals(self) -> bool:
+        return len(self.works_sals) > 0
+
+    @property
+    def works_sals_count(self) -> int:
+        return len(self.works_sals)
+
+    @property
+    def contract_type(self) -> str | None:
+        return self.contract_context.contract_type if self.contract_context else None

@@ -122,6 +122,9 @@ class CaseResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     has_revision_plan: bool = False
+    has_works_sals: bool = False
+    works_sals_count: int = 0
+    contract_type: str | None = None
 
 
 class CaseListResponse(BaseModel):
@@ -134,6 +137,9 @@ class CaseListResponse(BaseModel):
     created_by: str | None
     created_at: datetime
     has_revision_plan: bool = False
+    has_works_sals: bool = False
+    works_sals_count: int = 0
+    contract_type: str | None = None
 
 
 class CaseUpdate(BaseModel):

@@ -7,7 +7,7 @@ import json
 import math
 from uuid import UUID
 import uuid as _uuid_mod
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -49,6 +49,7 @@ class ReportResponse(BaseModel):
 def generate_report_v2(
     case_id: UUID,
     cycle: str | None = None,
+    sal_id: str | None = None,
     db: Session = Depends(get_db),
 ) -> ReportResponse:
     """
@@ -148,6 +149,16 @@ def generate_report_v2(
         "created_by": case.created_by,
         "case_notes": case.notes,
         "object_description": case.title or "Senza titolo",
+        "works_calculation_method": (
+            "tabella_c"
+            if (
+                ct == "works"
+                and not v2_state.get("works_pre_tol")
+                and v2_state.get("works_calculation_method") == "tabella_c"
+            )
+            else "tabella_b"
+        ),
+        "tabella_c_motivation": v2_state.get("tabella_c_motivation"),
     }
 
     sections.append(ReportSection(title="Dati Contratto", data=contract_data, order=1))
@@ -166,30 +177,60 @@ def generate_report_v2(
     # Sezione 2: Classificazione (TOL o CPV)
     classification_data = {}
 
-    if contract and contract.contract_type == "works":
-        # Recupera TOL assignments
+    if ct == "works":
+        # Recupera TOL assignments (fallback da wizard_v2_state se non ancora sincronizzate)
         tol_assignments = db.query(TolAssignment).filter(TolAssignment.case_id == case_id).all()
 
         tol_details = []
-        for ta in tol_assignments:
-            tol_master = db.query(TolMaster).filter(TolMaster.code == ta.tol_code).first()
+        tol_code_by_series: dict[str, str] = {}
+        tol_rows: list[tuple[str, float]] = [
+            (ta.tol_code, float(ta.weight_percent)) for ta in tol_assignments
+        ]
+        if not tol_rows and not v2_state.get("works_pre_tol") and isinstance(
+            v2_state.get("tol_selections"), list
+        ):
+            for sel in v2_state["tol_selections"]:
+                if isinstance(sel, dict) and sel.get("code"):
+                    tol_rows.append(
+                        (str(sel["code"]), float(sel.get("weight") or 0.0))
+                    )
 
-            # Recupera series_id e indice
-            tol_series = (
-                db.query(TolIndexSeries).filter(TolIndexSeries.tol_code == ta.tol_code).first()
-            )
+        tol_codes = list({code for code, _ in tol_rows})
+        tol_masters_by_code = (
+            {
+                m.code: m
+                for m in db.query(TolMaster).filter(TolMaster.code.in_(tol_codes)).all()
+            }
+            if tol_codes
+            else {}
+        )
+        tol_series_by_code: dict[str, TolIndexSeries] = {}
+        if tol_codes:
+            for ts in (
+                db.query(TolIndexSeries)
+                .filter(TolIndexSeries.tol_code.in_(tol_codes))
+                .order_by(TolIndexSeries.is_active.desc(), TolIndexSeries.created_at.desc())
+                .all()
+            ):
+                tol_series_by_code.setdefault(ts.tol_code, ts)
+
+        for tol_code, weight_pct in tol_rows:
+            tol_master = tol_masters_by_code.get(tol_code)
+            tol_series = tol_series_by_code.get(tol_code)
 
             amount = (
-                (float(ta.weight_percent) / 100.0 * total_amount)
-                if total_amount and ta.weight_percent
+                (weight_pct / 100.0 * total_amount)
+                if total_amount and weight_pct
                 else None
             )
+            if tol_series and tol_series.series_id:
+                tol_code_by_series[tol_series.series_id] = tol_code
 
             tol_details.append(
                 {
-                    "code": ta.tol_code,
-                    "weight_percent": ta.weight_percent,
-                    "description": tol_master.short_description if tol_master else ta.tol_code,
+                    "code": tol_code,
+                    "weight_percent": weight_pct,
+                    "description": tol_master.short_description if tol_master else tol_code,
                     "series_id": tol_series.series_id if tol_series else None,
                     "amount": round(amount, 2) if amount is not None else None,
                 }
@@ -284,6 +325,16 @@ def generate_report_v2(
             if not a.is_primary and a.weight_percent
         )
 
+        cpv_codes = [c.cpv_code for c in cpv_assignments if c.cpv_code]
+        cpv_catalog_by_code = (
+            {
+                c.cpv_code: c
+                for c in db.query(CpvCatalog).filter(CpvCatalog.cpv_code.in_(cpv_codes)).all()
+            }
+            if cpv_codes
+            else {}
+        )
+
         cpv_details = []
         for cpv in cpv_assignments:
             if cpv.is_primary:
@@ -295,7 +346,7 @@ def generate_report_v2(
 
             # Usa descrizione dal catalogo CPV, non quella salvata
             # (che può essere object_description)
-            cat = db.query(CpvCatalog).filter(CpvCatalog.cpv_code == cpv.cpv_code).first()
+            cat = cpv_catalog_by_code.get(cpv.cpv_code)
             desc = cat.description if cat else (cpv.description or cpv.cpv_code)
 
             cpv_details.append(
@@ -316,7 +367,63 @@ def generate_report_v2(
 
     sections.append(ReportSection(title="Classificazione", data=classification_data, order=2))
 
-    # Sezione 3: Importi e Date (dal ciclo selezionato o dal blob wizard + proiezione contratto).
+    if ct != "works":
+        tol_code_by_series = {}
+
+    # Stato SAL lavori (TOL e Pre-TOL)
+    works_sal_mode = False
+    legacy_works_single_result = False
+    works_sals_list: list[dict] = []
+    works_sal_summary: dict = {}
+    works_ctx: dict = {}
+    active_sal: dict | None = None
+
+    if ct == "works" and not cycle:
+        from app.models.revision_cycle import RevisionCycle
+        from app.services.works_sal_service import list_sals_with_summary, resolve_works_context
+
+        works_ctx = resolve_works_context(db, case_id)
+        sal_payload = list_sals_with_summary(db, case_id)
+        works_sals_list = sal_payload["sals"]
+        works_sal_summary = sal_payload["summary"]
+
+        has_legacy_cycles = (
+            db.query(RevisionCycle.id).filter(RevisionCycle.case_id == case_id).first() is not None
+        )
+        has_legacy_result = (
+            isinstance(v2_state.get("result"), dict)
+            or db.query(RevisionResult.id)
+            .filter(RevisionResult.case_id == case_id, RevisionResult.works_sal_id.is_(None))
+            .first()
+            is not None
+        )
+        if len(works_sals_list) == 0 and (has_legacy_cycles or has_legacy_result):
+            legacy_works_single_result = True
+        else:
+            works_sal_mode = True
+            class_sec = next(
+                (s for s in sections if s.title == "Classificazione"), None
+            )
+            if class_sec is not None and class_sec.data.get("type") == "TOL":
+                class_sec.data["variants"] = works_sal_summary.get("variants") or []
+                class_sec.data["effective_contract_amount"] = works_sal_summary.get(
+                    "effective_contract_amount"
+                )
+            if sal_id:
+                active_sal = next(
+                    (s for s in works_sals_list if s["id"] == sal_id), None
+                )
+            if active_sal is None and works_sals_list:
+                active_sal = next(
+                    (
+                        s
+                        for s in works_sals_list
+                        if s["status"] in ("calculated", "approved")
+                    ),
+                    works_sals_list[0],
+                )
+
+    # Sezione 3: Importi e Date (dal ciclo selezionato / SAL attiva / blob wizard).
     selected_cycle = None
     if cycle:
         try:
@@ -333,146 +440,273 @@ def generate_report_v2(
         except ValueError:
             selected_cycle = None
 
-    revisable = (
-        selected_cycle.amount
-        if selected_cycle is not None and selected_cycle.amount is not None
-        else v2_state.get("amount")
-    )
-    base_period_val = (
-        selected_cycle.base_period.isoformat()
-        if selected_cycle is not None
-        else v2_state.get("base_period")
-    )
-    comparison_period_val = (
-        selected_cycle.comparison_period.isoformat()
-        if selected_cycle is not None
-        else v2_state.get("comparison_period")
-    )
+    if works_sal_mode:
+        award_bp = works_sal_summary.get("award_base_period") or v2_state.get("base_period")
+        amounts_data = {
+            "works_sal_mode": True,
+            "contract_amount": works_sal_summary.get("contract_amount") or total_amount,
+            "effective_contract_amount": (
+                works_sal_summary.get("effective_contract_amount")
+                or works_sal_summary.get("contract_amount")
+                or total_amount
+            ),
+            "revisable_amount": (
+                active_sal["amount"]
+                if active_sal is not None
+                else (works_sal_summary.get("contract_amount") or total_amount)
+            ),
+            "base_period": award_bp,
+            "comparison_period": active_sal["period_end"] if active_sal else None,
+            "sal_period_start": active_sal["period_start"] if active_sal else None,
+            "sal_period_end": active_sal["period_end"] if active_sal else None,
+            "active_sal_label": active_sal["label"] if active_sal else None,
+            "total_sal_amount": works_sal_summary.get("total_sal_amount", 0.0),
+            "progress_percent": works_sal_summary.get("progress_percent"),
+            "total_revision_amount": works_sal_summary.get("total_revision_amount", 0.0),
+            "sals_count": works_sal_summary.get("sals_count", 0),
+            **_extract_contract_dates(contract, v2_state),
+        }
+        base_period_val = award_bp
+        comparison_period_val = amounts_data["comparison_period"]
+    else:
+        revisable = (
+            selected_cycle.amount
+            if selected_cycle is not None and selected_cycle.amount is not None
+            else v2_state.get("amount")
+        )
+        base_period_val = (
+            selected_cycle.base_period.isoformat()
+            if selected_cycle is not None
+            else v2_state.get("base_period")
+        )
+        comparison_period_val = (
+            selected_cycle.comparison_period.isoformat()
+            if selected_cycle is not None
+            else v2_state.get("comparison_period")
+        )
 
-    amounts_data = {
-        "contract_amount": total_amount,
-        "revisable_amount": revisable or total_amount,
-        "base_period": base_period_val,
-        "comparison_period": comparison_period_val,
-        "stipulation_date": _as_iso(
-            _first_present(
-                contract.stipulation_date if contract else None,
-                v2_state.get("stipulation_date"),
-            )
-        ),
-        "execution_start_date": _as_iso(
-            _first_present(
-                contract.execution_start_date if contract else None,
-                v2_state.get("execution_start_date"),
-            )
-        ),
-        "contract_end_date": _as_iso(
-            _first_present(
-                contract.contract_end_date if contract else None,
-                v2_state.get("contract_end_date"),
-            )
-        ),
-        "duration_months": _as_int(
-            _first_present(
-                contract.duration_months if contract else None,
-                v2_state.get("duration_months"),
-            )
-        ),
-    }
+        amounts_data = {
+            "contract_amount": total_amount,
+            "revisable_amount": revisable or total_amount,
+            "base_period": base_period_val,
+            "comparison_period": comparison_period_val,
+            **_extract_contract_dates(contract, v2_state),
+        }
 
     sections.append(ReportSection(title="Importi e Date", data=amounts_data, order=3))
 
     # Sezione 4: Indici ISTAT (incluse serie usate nel confronto: trasparenza legale)
-    if selected_cycle is not None:
-        raw_snap = selected_cycle.snapshot_json
-        snap = raw_snap if isinstance(raw_snap, dict) else {}
-        saved_result = snap.get("result") if isinstance(snap.get("result"), dict) else None
-    else:
-        saved_result = v2_state.get("result") if isinstance(v2_state.get("result"), dict) else None
-    v2_indices_cfg = (
-        v2_state.get("indices_config") if isinstance(v2_state.get("indices_config"), dict) else None
-    )
-    series_id = v2_indices_cfg.get("single_series_id") if v2_indices_cfg else None
-    indices_data: dict = {"synthetic_index_base": None, "synthetic_index_comparison": None}
+    if works_sal_mode:
+        active_res = (
+            active_sal.get("result")
+            if active_sal and isinstance(active_sal.get("result"), dict)
+            else None
+        )
+        saved_result = active_res
+        active_var_id = active_sal.get("variant_id") if active_sal else None
+        variants_list = works_sal_summary.get("variants") or []
+        active_variant = next(
+            (v for v in variants_list if v.get("id") == active_var_id),
+            None,
+        )
+        if active_variant and isinstance(active_variant.get("tols_enriched"), list):
+            comp_weights = {
+                str(t["series_id"]): float(t["weight_percent"])
+                for t in active_variant["tols_enriched"]
+                if t.get("series_id")
+            }
+            active_tol_by_series = {
+                str(t["series_id"]): str(t["code"])
+                for t in active_variant["tols_enriched"]
+                if t.get("series_id")
+            }
+        else:
+            cfg = works_ctx.get("indices_config") or {}
+            comp_weights = {}
+            if cfg.get("type") == "single" and cfg.get("single_series_id"):
+                comp_weights = {str(cfg["single_series_id"]): 100.0}
+            elif isinstance(cfg.get("components"), dict):
+                comp_weights = {str(k): float(v) for k, v in cfg["components"].items()}
+            active_tol_by_series = tol_code_by_series
 
-    is_plurimensile = bool(
-        saved_result and saved_result.get("averaging_mode") == "plurimensile_mean"
-    )
-    if series_id and not is_plurimensile:
-        base_period_str = base_period_val
-        comp_period_str = comparison_period_val
-        for period_str, key in [
-            (base_period_str, "synthetic_index_base"),
-            (comp_period_str, "synthetic_index_comparison"),
-        ]:
-            if period_str:
-                try:
-                    period_date = date.fromisoformat(
-                        period_str
-                        if "-" in period_str and len(period_str) == 10
-                        else f"{period_str}-01"
-                    )
-                    from app.services.revision_calculation_v2 import _get_index_value
+        from app.services.revision_calculation_v2 import (
+            _get_index_observation,
+            _resolve_series_frequency,
+        )
 
-                    val = _get_index_value(db, series_id, period_date)
-                    if val is not None:
-                        indices_data[key] = val
-                except ValueError:
-                    pass  # malformed period string: omit synthetic index for this period
-    if indices_data["synthetic_index_base"] is None and saved_result:
-        indices_data["synthetic_index_base"] = saved_result.get("base_value")
-    if indices_data["synthetic_index_comparison"] is None and saved_result:
-        indices_data["synthetic_index_comparison"] = saved_result.get("comparison_value")
-    if is_plurimensile and saved_result:
-        indices_data["averaging_mode"] = saved_result.get("averaging_mode")
-        indices_data["plurimensile_detail"] = saved_result.get("plurimensile_detail")
+        award_dt = works_ctx.get("award_base_period")
+        base_100_indices: list[dict] = []
+        for sid, wt in comp_weights.items():
+            raw_val = None
+            used_p = None
+            exact_p = False
+            if award_dt is not None:
+                freq = _resolve_series_frequency(db, sid)
+                raw_val, used_p, exact_p = _get_index_observation(db, sid, award_dt, freq)
+            base_100_indices.append(
+                {
+                    "series_id": sid,
+                    "tol_code": active_tol_by_series.get(sid),
+                    "weight": wt,
+                    "raw_base_value": raw_val,
+                    "used_base_period": used_p.isoformat() if used_p else None,
+                    "base_exact": exact_p,
+                    "normalized_base_value": 100.0,
+                }
+            )
 
-    # Ultimo risultato salvato: fonte primaria delle serie effettivamente usate
-    q = db.query(RevisionResult).filter(RevisionResult.case_id == case_id)
-    if cycle:
-        try:
-            q = q.filter(RevisionResult.cycle_id == _uuid_mod.UUID(cycle))
-        except ValueError:
-            # cycle id non valido: ignora il filtro
-            pass
-    calc_result_row = q.order_by(RevisionResult.created_at.desc()).first()
-    try:
-        detail = calc_result_row.formula_detail if calc_result_row else None
-        formula_steps = json.loads(detail or "[]")
-        if not isinstance(formula_steps, list):
-            formula_steps = []
-    except (json.JSONDecodeError, TypeError, AttributeError):
-        formula_steps = []
-    if not formula_steps and isinstance(saved_result, dict):
-        fallback_steps = saved_result.get("steps")
-        if isinstance(fallback_steps, list):
-            formula_steps = fallback_steps
-
-    # saved_result già estratto dal blob V2 sopra; qui solo evidenza serie
-
-    fallback_components: dict | None = None
-    if (
-        selected_cycle is not None
-        and selected_cycle.plan is not None
-        and selected_cycle.plan.series
-    ):
-        fallback_components = {
-            s.series_id: s.weight for s in selected_cycle.plan.series
+        active_var_info = (
+            active_res.get("variant_info")
+            if active_res and isinstance(active_res.get("variant_info"), dict)
+            else active_variant
+        )
+        indices_data = {
+            "works_sal_mode": True,
+            "calculation_method": (
+                (active_res.get("calculation_method") if active_res else None)
+                or works_sal_summary.get("works_calculation_method", "tabella_b")
+            ),
+            "tabella_c_motivation": works_sal_summary.get("tabella_c_motivation"),
+            "active_variant": active_var_info,
+            "award_base_period": award_dt.isoformat() if award_dt else base_period_val,
+            "synthetic_index_base": 100.0 if comp_weights else None,
+            "synthetic_index_comparison": (
+                active_res.get("comparison_value") if active_res else None
+            ),
+            "project_comparison_value": (
+                active_res.get("project_comparison_value") if active_res else None
+            ),
+            "project_revision_coefficient": (
+                active_res.get("project_revision_coefficient") if active_res else None
+            ),
+            "project_variation_percent": (
+                active_res.get("project_variation_percent") if active_res else None
+            ),
+            "project_threshold_exceeded": (
+                active_res.get("project_threshold_exceeded") if active_res else None
+            ),
+            "activation_status": active_res.get("activation_status") if active_res else None,
+            "project_components": (
+                active_res.get("project_components") if active_res else None
+            ),
+            "base_100_indices": base_100_indices,
+            "averaging_mode": active_res.get("averaging_mode") if active_res else None,
+            "sal_detail": active_res.get("sal_detail") if active_res else None,
+            "plurimensile_detail": (
+                active_res.get("plurimensile_detail") if active_res else None
+            ),
         }
-    elif (
-        v2_indices_cfg
-        and isinstance(v2_indices_cfg.get("components"), dict)
-        and v2_indices_cfg["components"]
-    ):
-        fallback_components = v2_indices_cfg["components"]
+        formula_steps = (
+            active_res.get("steps")
+            if active_res and isinstance(active_res.get("steps"), list)
+            else []
+        )
+        single_sid = next(iter(comp_weights)) if len(comp_weights) == 1 else None
+        indices_data.update(
+            _extract_series_evidence(formula_steps, active_res, single_sid, comp_weights or None)
+        )
+        all_sids = list(
+            dict.fromkeys(
+                _collect_report_series_ids(indices_data) + list(comp_weights.keys())
+            )
+        )
+        indices_data["series_labels"] = _report_series_labels(db, all_sids)
+        calc_result_row = None
+    else:
+        if selected_cycle is not None:
+            raw_snap = selected_cycle.snapshot_json
+            snap = raw_snap if isinstance(raw_snap, dict) else {}
+            saved_result = snap.get("result") if isinstance(snap.get("result"), dict) else None
+        else:
+            saved_result = (
+                v2_state.get("result") if isinstance(v2_state.get("result"), dict) else None
+            )
+        v2_indices_cfg = (
+            v2_state.get("indices_config")
+            if isinstance(v2_state.get("indices_config"), dict)
+            else None
+        )
+        series_id = v2_indices_cfg.get("single_series_id") if v2_indices_cfg else None
+        indices_data = {"synthetic_index_base": None, "synthetic_index_comparison": None}
 
-    indices_data.update(
-        _extract_series_evidence(formula_steps, saved_result, series_id, fallback_components)
-    )
-    indices_data["series_labels"] = _report_series_labels(
-        db,
-        _collect_report_series_ids(indices_data),
-    )
+        is_plurimensile = bool(
+            saved_result and saved_result.get("averaging_mode") == "plurimensile_mean"
+        )
+        if series_id and not is_plurimensile:
+            base_period_str = base_period_val
+            comp_period_str = comparison_period_val
+            for period_str, key in [
+                (base_period_str, "synthetic_index_base"),
+                (comp_period_str, "synthetic_index_comparison"),
+            ]:
+                if period_str:
+                    try:
+                        period_date = date.fromisoformat(
+                            period_str
+                            if "-" in period_str and len(period_str) == 10
+                            else f"{period_str}-01"
+                        )
+                        from app.services.revision_calculation_v2 import _get_index_value
+
+                        val = _get_index_value(db, series_id, period_date)
+                        if val is not None:
+                            indices_data[key] = val
+                    except ValueError:
+                        pass  # malformed period string: omit synthetic index for this period
+        if indices_data["synthetic_index_base"] is None and saved_result:
+            indices_data["synthetic_index_base"] = saved_result.get("base_value")
+        if indices_data["synthetic_index_comparison"] is None and saved_result:
+            indices_data["synthetic_index_comparison"] = saved_result.get("comparison_value")
+        if is_plurimensile and saved_result:
+            indices_data["averaging_mode"] = saved_result.get("averaging_mode")
+            indices_data["plurimensile_detail"] = saved_result.get("plurimensile_detail")
+
+        # Ultimo risultato salvato: fonte primaria delle serie effettivamente usate
+        q = db.query(RevisionResult).filter(RevisionResult.case_id == case_id)
+        if cycle:
+            try:
+                q = q.filter(RevisionResult.cycle_id == _uuid_mod.UUID(cycle))
+            except ValueError:
+                # cycle id non valido: ignora il filtro
+                pass
+        calc_result_row = q.order_by(RevisionResult.created_at.desc()).first()
+        try:
+            detail = calc_result_row.formula_detail if calc_result_row else None
+            formula_steps = json.loads(detail or "[]")
+            if not isinstance(formula_steps, list):
+                formula_steps = []
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            formula_steps = []
+        if not formula_steps and isinstance(saved_result, dict):
+            fallback_steps = saved_result.get("steps")
+            if isinstance(fallback_steps, list):
+                formula_steps = fallback_steps
+
+        # saved_result già estratto dal blob V2 sopra; qui solo evidenza serie
+
+        fallback_components: dict | None = None
+        if (
+            selected_cycle is not None
+            and selected_cycle.plan is not None
+            and selected_cycle.plan.series
+        ):
+            fallback_components = {
+                s.series_id: s.weight for s in selected_cycle.plan.series
+            }
+        elif (
+            v2_indices_cfg
+            and isinstance(v2_indices_cfg.get("components"), dict)
+            and v2_indices_cfg["components"]
+        ):
+            fallback_components = v2_indices_cfg["components"]
+
+        indices_data.update(
+            _extract_series_evidence(formula_steps, saved_result, series_id, fallback_components)
+        )
+        indices_data["series_labels"] = _report_series_labels(
+            db,
+            _collect_report_series_ids(indices_data),
+        )
     sections.append(ReportSection(title="Indici ISTAT", data=indices_data, order=4))
 
     # Sezione 5: Parametri Normativi
@@ -490,10 +724,17 @@ def generate_report_v2(
     normative_params = {}
     if contract_type:
         ref_date: date | None = None
-        if base_period_val:
+        ref_candidate = (
+            v2_state.get("procedure_start_date")
+            if contract_type == "works" and v2_state.get("procedure_start_date")
+            else base_period_val
+        )
+        if ref_candidate:
             try:
-                raw_bp = str(base_period_val).strip()
-                ref_date = date.fromisoformat(raw_bp if len(raw_bp) == 10 else f"{raw_bp[:7]}-01")
+                raw_bp = str(ref_candidate).strip()
+                ref_date = date.fromisoformat(
+                    raw_bp[:10] if len(raw_bp) >= 10 else f"{raw_bp[:7]}-01"
+                )
             except ValueError:
                 ref_date = None
         params = resolve_normative_params(
@@ -509,13 +750,114 @@ def generate_report_v2(
             "reference": params.get("reference"),
             "regime": params.get("regime"),
             "art60_applicable": params.get("art60_applicable"),
+            "works_calculation_method": (
+                contract_data["works_calculation_method"] if contract_type == "works" else None
+            ),
+            "tabella_c_motivation": (
+                contract_data["tabella_c_motivation"] if contract_type == "works" else None
+            ),
         }
 
     sections.append(ReportSection(title="Parametri Normativi", data=normative_params, order=5))
 
     # Sezione 6: Risultato Calcolo (riusa riga e passi già caricati in Sezione 4)
-    if calc_result_row:
+    if works_sal_mode:
+        active_res = (
+            active_sal.get("result")
+            if active_sal and isinstance(active_sal.get("result"), dict)
+            else None
+        )
+        if active_sal and active_res:
+            calc_data = {
+                "works_sal_mode": True,
+                "calculation_method": (
+                    active_res.get("calculation_method")
+                    or works_sal_summary.get("works_calculation_method", "tabella_b")
+                ),
+                "tabella_c_motivation": (
+                    active_res.get("tabella_c_motivation")
+                    or works_sal_summary.get("tabella_c_motivation")
+                ),
+                "active_sal_variant": active_res.get("variant_info"),
+                "works_sals": works_sals_list,
+                "works_sal_summary": works_sal_summary,
+                "active_sal_id": active_sal["id"],
+                "active_sal_label": active_sal["label"],
+                "active_sal_status": active_sal["status"],
+                "active_sal_waiting_reason": active_sal.get("waiting_reason"),
+                "active_sal_period_start": active_sal["period_start"],
+                "active_sal_period_end": active_sal["period_end"],
+                "active_sal_amount": active_sal["amount"],
+                "active_sal_tol_breakdown": active_sal.get("tol_breakdown"),
+                "variation_percent": active_res.get("variation_percent"),
+                "revision_coefficient": active_res.get("revision_coefficient"),
+                "project_comparison_value": active_res.get("project_comparison_value"),
+                "project_revision_coefficient": active_res.get("project_revision_coefficient"),
+                "project_variation_percent": active_res.get("project_variation_percent"),
+                "project_threshold_exceeded": active_res.get("project_threshold_exceeded"),
+                "activation_status": active_res.get("activation_status"),
+                "project_components": active_res.get("project_components"),
+                "threshold_exceeded": active_res.get("threshold_exceeded"),
+                "threshold_percent": active_res.get("threshold_percent"),
+                "excess_percent": active_res.get("excess_percent"),
+                "recognition_percent": active_res.get("recognition_percent"),
+                "revision_amount": active_res.get("revision_amount"),
+                "revision_type": active_res.get("revision_type"),
+                "formula_steps": active_res.get("steps") or [],
+                "components": None,
+                "base_link_applied": active_res.get("base_link_applied", False),
+                "base_link_details": active_res.get("base_link_details"),
+                "homogenized_comparison_value": None,
+                "averaging_mode": active_res.get("averaging_mode"),
+                "sal_detail": active_res.get("sal_detail"),
+                "plurimensile_detail": active_res.get("plurimensile_detail"),
+            }
+        else:
+            calc_data = {
+                "works_sal_mode": True,
+                "calculation_method": works_sal_summary.get(
+                    "works_calculation_method", "tabella_b"
+                ),
+                "tabella_c_motivation": works_sal_summary.get("tabella_c_motivation"),
+                "active_sal_variant": (
+                    {
+                        "id": active_sal.get("variant_id"),
+                        "sequence_no": active_sal.get("variant_sequence_no"),
+                        "label": active_sal.get("variant_label"),
+                        "variant_type": active_sal.get("variant_type"),
+                        "approval_date": active_sal.get("variant_approval_date"),
+                    }
+                    if active_sal and active_sal.get("variant_id")
+                    else None
+                ),
+                "works_sals": works_sals_list,
+                "works_sal_summary": works_sal_summary,
+                "active_sal_id": active_sal["id"] if active_sal else None,
+                "active_sal_label": active_sal["label"] if active_sal else None,
+                "active_sal_status": active_sal["status"] if active_sal else None,
+                "active_sal_waiting_reason": (
+                    active_sal.get("waiting_reason") if active_sal else None
+                ),
+                "active_sal_period_start": active_sal["period_start"] if active_sal else None,
+                "active_sal_period_end": active_sal["period_end"] if active_sal else None,
+                "active_sal_amount": active_sal["amount"] if active_sal else None,
+                "active_sal_tol_breakdown": (
+                    active_sal.get("tol_breakdown") if active_sal else None
+                ),
+                "variation_percent": None,
+                "revision_coefficient": None,
+                "threshold_exceeded": None,
+                "threshold_percent": normative_params.get("threshold_percent"),
+                "excess_percent": None,
+                "recognition_percent": normative_params.get("recognition_rate_percent"),
+                "revision_amount": None,
+                "revision_type": None,
+                "formula_steps": [],
+                "components": None,
+            }
+    elif calc_result_row:
         calc_data = {
+            "legacy_works_single_result": legacy_works_single_result,
             "variation_percent": calc_result_row.variation_percent,
             "threshold_exceeded": (
                 abs(calc_result_row.variation_percent or 0)
@@ -552,6 +894,7 @@ def generate_report_v2(
         }
     else:
         calc_data = {
+            "legacy_works_single_result": legacy_works_single_result,
             "variation_percent": None,
             "threshold_exceeded": None,
             "threshold_percent": None,
@@ -564,8 +907,6 @@ def generate_report_v2(
         }
 
     sections.append(ReportSection(title="Risultato Calcolo", data=calc_data, order=6))
-
-    from datetime import datetime
 
     report = ReportResponse(
         case_id=str(case_id),
@@ -643,13 +984,48 @@ def _as_flag(value: object) -> bool | None:
     return str(value) in ("true", "True", "1")
 
 
+def _extract_contract_dates(
+    contract: ContractContext | None, v2_state: dict
+) -> dict[str, str | int | None]:
+    """Estrae date contrattuali e durata con precedenza ContractContext → v2_state."""
+    return {
+        "stipulation_date": _as_iso(
+            _first_present(
+                contract.stipulation_date if contract else None,
+                v2_state.get("stipulation_date"),
+            )
+        ),
+        "execution_start_date": _as_iso(
+            _first_present(
+                contract.execution_start_date if contract else None,
+                v2_state.get("execution_start_date"),
+            )
+        ),
+        "contract_end_date": _as_iso(
+            _first_present(
+                contract.contract_end_date if contract else None,
+                v2_state.get("contract_end_date"),
+            )
+        ),
+        "duration_months": _as_int(
+            _first_present(
+                contract.duration_months if contract else None,
+                v2_state.get("duration_months"),
+            )
+        ),
+    }
+
+
 def _as_iso(value: object) -> str | None:
     """Data → ISO YYYY-MM-DD; assente → None (chiave null, cella saltata)."""
-    if value is None or value == "":
+    if value is None:
         return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
     if isinstance(value, date):
         return value.isoformat()
-    return str(value)
+    text = str(value).strip()
+    return text or None
 
 
 def _as_int(value: object) -> int | None:
@@ -832,12 +1208,17 @@ def add_calculation_to_report(
         result["variation_percent"] = result.get("overall_variation_percent")
         overall = result.get("overall_variation_percent")
         threshold = result.get("threshold_percent")
-        result["excess_percent"] = (
-            max(0.0, (overall or 0.0) - (threshold or 0.0)) if overall is not None else None
-        )
+        if result.get("excess_percent") is None and overall is not None and threshold is not None:
+            if abs(overall) > threshold:
+                result["excess_percent"] = (
+                    overall - threshold if overall > 0 else overall + threshold
+                )
+            else:
+                result["excess_percent"] = 0.0
         result["base_value"] = None
         result["comparison_value"] = None
-        result["recognition_percent"] = None
+        if not result.get("steps") and result.get("overall_steps"):
+            result["steps"] = result.get("overall_steps")
         if not result.get("steps") and not result.get("formula_detail"):
             result["formula_detail"] = result.get("summary") or ""
 

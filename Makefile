@@ -60,6 +60,7 @@ restart: ## Riavvia il container backend
 	docker compose restart backend
 
 TRIVY_OUTPUT ?= trivy-report
+TRIVY_IMAGE  ?= ghcr.io/aquasecurity/trivy:0.77.0
 
 trivy-scan: ## Scansiona le immagini Docker per vulnerabilità HIGH/CRITICAL
 	@mkdir -p $(TRIVY_OUTPUT)
@@ -68,7 +69,7 @@ trivy-scan: ## Scansiona le immagini Docker per vulnerabilità HIGH/CRITICAL
 		docker run --rm \
 			-v /var/run/docker.sock:/var/run/docker.sock \
 			-v $$HOME/.cache/trivy:/root/.cache \
-			ghcr.io/aquasecurity/trivy:latest \
+			$(TRIVY_IMAGE) \
 			image --severity HIGH,CRITICAL --exit-code 1 \
 			revprezzi-$$service > $(TRIVY_OUTPUT)/$$service.txt 2>&1; \
 		code=$$?; \
@@ -88,7 +89,7 @@ trivy-scan-all: ## Scansiona le immagini Docker per tutte le severità e salva i
 		docker run --rm \
 			-v /var/run/docker.sock:/var/run/docker.sock \
 			-v $$HOME/.cache/trivy:/root/.cache \
-			ghcr.io/aquasecurity/trivy:latest \
+			$(TRIVY_IMAGE) \
 			image --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
 			revprezzi-$$service 2>&1 | tee $(TRIVY_OUTPUT)/$$service.txt; \
 		echo "✅ $(TRIVY_OUTPUT)/$$service.txt salvato"; \
@@ -98,16 +99,37 @@ trivy-scan-all: ## Scansiona le immagini Docker per tutte le severità e salva i
 OMLX_API_KEY ?= 1234
 OMLX_MODEL   ?= gemma-4-E4B-it-oQ4e-mtp
 
-.PHONY: review review-dry review-pr
+.PHONY: review review-security review-dry review-pr
 
-review: ## Code review AI in locale (senza toccare GitHub)
+review-security: ## Controllo deterministico CVE, segreti e misconfigurazioni (Trivy fs)
+	@echo "=== Trivy FS Security Scan (vuln, secret, misconfig | HIGH/CRITICAL) ==="
+	@docker run --rm \
+		-v "$(CURDIR):/repo:ro" \
+		-v "$$HOME/.cache/trivy:/root/.cache" \
+		$(TRIVY_IMAGE) \
+		fs --scanners vuln,secret,misconfig \
+		--severity HIGH,CRITICAL \
+		--skip-dirs .venv,.venv-security,backend/.venv,frontend/node_modules,frontend/dist,trivy-report \
+		--timeout 15m \
+		--exit-code 2 \
+		/repo; \
+	code=$$?; \
+	if [ $$code -eq 0 ]; then \
+		echo "✅ Trivy fs: nessun problema HIGH/CRITICAL rilevato"; \
+	elif [ $$code -eq 2 ]; then \
+		echo "⚠️  Trivy fs: rilevate vulnerabilità HIGH/CRITICAL, segreti o misconfigurazioni"; \
+	else \
+		echo "⚠️  Trivy fs: errore durante la scansione (exit $$code)"; \
+	fi
+
+review: review-security ## Code review AI + controllo sicurezza/CVE in locale (senza toccare GitHub)
 	docker run --rm \
 		-v "$(CURDIR):/repo:ro" \
 		-e OMLX_API_KEY="$(OMLX_API_KEY)" \
 		-e OMLX_MODEL="$(OMLX_MODEL)" \
 		local-pr-review --local
 
-review-dry: ## Anteprima della review sulla PR aperta su GitHub
+review-dry: review-security ## Anteprima della review + controllo sicurezza/CVE sulla PR aperta su GitHub
 	@TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}"; \
 	if [ -z "$$TOKEN" ]; then echo "Errore: imposta GITHUB_TOKEN o esegui 'gh auth login'"; exit 1; fi; \
 	docker run --rm \
@@ -117,7 +139,7 @@ review-dry: ## Anteprima della review sulla PR aperta su GitHub
 		-e OMLX_MODEL="$(OMLX_MODEL)" \
 		local-pr-review --dry-run
 
-review-pr: ## Pubblica la review come commento sulla PR aperta su GitHub
+review-pr: review-security ## Pubblica la review AI sulla PR aperta su GitHub (con pre-check sicurezza/CVE locale)
 	@TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}"; \
 	if [ -z "$$TOKEN" ]; then echo "Errore: imposta GITHUB_TOKEN o esegui 'gh auth login'"; exit 1; fi; \
 	docker run --rm \

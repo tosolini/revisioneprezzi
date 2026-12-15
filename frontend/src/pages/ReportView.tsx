@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router'
 import { api, ReportResponse } from '../api/client'
 import ReportV2View, { ReportData } from '../components/ReportV2View'
 import RevisionCyclesPanel, { RevisionCycleItem } from '../components/RevisionCyclesPanel'
+import WorksSalPanel, { WorksSalItem, WorksSalSummary } from '../components/WorksSalPanel'
 import { cycleStatusLabel } from '../components/utils'
 import { printArea } from '../utils/printReport'
 
@@ -15,6 +16,9 @@ export default function ReportView() {
   const [cycles, setCycles] = useState<RevisionCycleItem[]>([])
   const [selectedCycleId, setSelectedCycleId] = useState<string>('')
   const [cycleAmount, setCycleAmount] = useState<number>(0)
+  const [worksSals, setWorksSals] = useState<WorksSalItem[]>([])
+  const [worksSalSummary, setWorksSalSummary] = useState<WorksSalSummary | null>(null)
+  const [selectedSalId, setSelectedSalId] = useState<string>('')
   const [loading, setLoading] = useState(true)
   const [cycleReportLoading, setCycleReportLoading] = useState(false)
   const [error, setError] = useState('')
@@ -70,6 +74,36 @@ export default function ReportView() {
     }
   }
 
+  const loadWorksSals = async (preferredSalId?: string, skipReportReload = false) => {
+    if (!id) return
+    try {
+      const res = await fetch(`/api/v1/cases/${id}/works-sals`)
+      if (!res.ok) return
+      const json = await res.json()
+      const list: WorksSalItem[] = Array.isArray(json?.sals) ? json.sals : []
+      setWorksSals(list)
+      setWorksSalSummary(json?.summary || null)
+      const validPreferred = preferredSalId && list.some(s => s.id === preferredSalId) ? preferredSalId : ''
+      const validCurrent = selectedSalId && list.some(s => s.id === selectedSalId) ? selectedSalId : ''
+      const fallback =
+        list.find(s => s.status !== 'void' && (s.status === 'calculated' || s.status === 'approved'))?.id
+        || list.find(s => s.status !== 'void')?.id
+        || list[0]?.id
+        || ''
+      const activeId = validPreferred || validCurrent || fallback
+      setSelectedSalId(activeId)
+      if (!skipReportReload) {
+        const url = activeId
+          ? `/api/v1/report/v2/cases/${id}?sal_id=${encodeURIComponent(activeId)}`
+          : `/api/v1/report/v2/cases/${id}`
+        const rr = await fetch(url)
+        if (rr.ok) setReportData(await rr.json())
+      }
+    } catch (e) {
+      console.warn('Caricamento SAL lavori fallito', e)
+    }
+  }
+
   useEffect(() => {
     if (!id) return
     let cancelled = false
@@ -81,10 +115,22 @@ export default function ReportView() {
         const res = await fetch(`/api/v1/report/v2/cases/${id}`)
         if (res.ok) {
           const data = (await res.json()) as Record<string, unknown>
-          if (data && Array.isArray((data as { sections?: unknown[] }).sections)) {
+          const rawSections = (data as { sections?: unknown[] }).sections
+          if (data && Array.isArray(rawSections)) {
             if (!cancelled) {
               setReportData(data)
               setLoading(false)
+            }
+            const isWorks = rawSections.some((sec: any) => (
+              (sec?.title === 'Dati Contratto' && sec?.data?.contract_type === 'works')
+              || sec?.data?.works_sal_mode === true
+              || sec?.data?.legacy_works_single_result === true
+            ))
+            if (isWorks) {
+              const calcSec: any = rawSections.find((s: any) => s?.title === 'Risultato Calcolo')
+              await loadWorksSals(calcSec?.data?.active_sal_id || undefined, true)
+            } else {
+              await loadCycles()
             }
             return
           }
@@ -101,9 +147,9 @@ export default function ReportView() {
       } finally {
         if (!cancelled) setLoading(false)
       }
+      await loadCycles()
     }
     void load()
-    void loadCycles()
     return () => {
       cancelled = true
     }
@@ -113,7 +159,15 @@ export default function ReportView() {
   if (error) return <div style={{ color: 'var(--color-text-error)', padding: 24 }}>{error}</div>
 
   const hasVisual = !!reportData
-  const activeCycle = cycles.find(c => c.id === selectedCycleId) || null
+  const parsedReport = reportData as unknown as ReportData | null
+  const isWorksSalReport = Boolean(
+    parsedReport?.sections?.some(s => (
+      (s.title === 'Dati Contratto' && s.data?.contract_type === 'works')
+      || s.data?.works_sal_mode === true
+      || s.data?.legacy_works_single_result === true
+    )),
+  )
+  const activeCycle = !isWorksSalReport ? (cycles.find(c => c.id === selectedCycleId) || null) : null
   const activeCycleLabel = activeCycle
     ? {
         sequenceNo: activeCycle.sequence_no,
@@ -122,7 +176,36 @@ export default function ReportView() {
       }
     : null
 
-  const cyclesPanelNode = id && planData && cycles.length > 0 ? (
+  const worksSalPanelNode = id && isWorksSalReport ? (
+    <WorksSalPanel
+      caseId={id}
+      summary={worksSalSummary}
+      sals={worksSals}
+      selectedSalId={selectedSalId}
+      onSelectSal={async s => {
+        setSelectedSalId(s.id)
+        setCycleReportLoading(true)
+        try {
+          const rr = await fetch(`/api/v1/report/v2/cases/${id}?sal_id=${encodeURIComponent(s.id)}`)
+          if (rr.ok) setReportData(await rr.json())
+        } catch { /* ignore */ } finally {
+          setCycleReportLoading(false)
+        }
+      }}
+      onSalsUpdated={async preferredSalId => {
+        await loadWorksSals(preferredSalId)
+      }}
+      onError={setError}
+      thresholdPercent={
+        (parsedReport?.sections?.find(s => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
+      }
+      legacySingleResult={Boolean(
+        parsedReport?.sections?.find(s => s.title === 'Risultato Calcolo')?.data?.legacy_works_single_result,
+      )}
+    />
+  ) : null
+
+  const cyclesPanelNode = !isWorksSalReport && id && planData && cycles.length > 0 ? (
     <RevisionCyclesPanel
       caseId={id}
       planData={planData}
@@ -145,7 +228,7 @@ export default function ReportView() {
       onReportUpdated={setReportData}
       onError={setError}
       thresholdPercent={
-        ((reportData as unknown as ReportData)?.sections?.find(s => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
+        (parsedReport?.sections?.find(s => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
       }
       reportData={reportData}
       reportLoading={cycleReportLoading}
@@ -156,6 +239,8 @@ export default function ReportView() {
     />
   ) : null
 
+  const activeSlotNode = isWorksSalReport ? worksSalPanelNode : cyclesPanelNode
+
   return (
     <div style={{ maxWidth: 900, margin: '0 auto' }}>
       {hasVisual ? (
@@ -163,7 +248,7 @@ export default function ReportView() {
           <ReportV2View
             reportData={reportData as unknown as ReportData}
             activeCycleLabel={activeCycleLabel}
-            cyclesSlot={cyclesPanelNode}
+            cyclesSlot={activeSlotNode}
           />
         </div>
       ) : (
@@ -187,7 +272,7 @@ export default function ReportView() {
         </p>
       )}
 
-      {!hasVisual && cyclesPanelNode}
+      {!hasVisual && activeSlotNode}
 
       <div
         className="no-print"

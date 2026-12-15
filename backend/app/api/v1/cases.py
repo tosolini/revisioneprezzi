@@ -13,6 +13,7 @@ from app.models.contract_context import ContractContext
 from app.models.revision_cycle import RevisionCycle
 from app.models.revision_result import RevisionResult
 from app.models.wizard_answer import WizardAnswer
+from app.models.works_sal import WorksSal
 from app.schemas.case import CaseCreate, CaseListResponse, CaseResponse, CaseUpdate
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -33,7 +34,11 @@ def list_cases(q: str | None = None, db: Session = Depends(get_db)):
 
     query = (
         db.query(CaseFile)
-        .options(selectinload(CaseFile.revision_plan))
+        .options(
+            selectinload(CaseFile.revision_plan),
+            selectinload(CaseFile.works_sals),
+            selectinload(CaseFile.contract_context),
+        )
         .order_by(CaseFile.created_at.desc())
     )
     if q:
@@ -79,15 +84,19 @@ def update_case(case_id: UUID, payload: CaseUpdate, db: Session = Depends(get_db
 
 
 def _delete_cases(db: Session, cases: list[CaseFile]) -> None:
-    """Elimina pratiche rompendo la FK circolare revision_cycle <-> revision_result."""
+    """Elimina pratiche rompendo le FK circolari cycle/works_sal <-> revision_result."""
     if not cases:
         return
     case_ids = [c.id for c in cases]
     db.query(RevisionCycle).filter(RevisionCycle.case_id.in_(case_ids)).update(
         {RevisionCycle.result_id: None}, synchronize_session=False
     )
+    db.query(WorksSal).filter(WorksSal.case_id.in_(case_ids)).update(
+        {WorksSal.result_id: None, WorksSal.variant_id: None}, synchronize_session=False
+    )
     db.query(RevisionResult).filter(RevisionResult.case_id.in_(case_ids)).update(
-        {RevisionResult.cycle_id: None}, synchronize_session=False
+        {RevisionResult.cycle_id: None, RevisionResult.works_sal_id: None},
+        synchronize_session=False,
     )
     db.flush()
     for case in cases:

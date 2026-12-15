@@ -6,13 +6,13 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.4.1** — wizard a 5 passi + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.5.0** — wizard a 5 passi + gestione multi-SAL lavori (Tabella B / C e Varianti Art. 7) + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
 - **Wizard** — un solo ingresso (`Continua Procedura`, `/cases/:id/wizard-v2`): riepilogo pratica in sola lettura, tipo contratto (lavori/servizi/forniture/**misto**) con flag operativi non bloccanti, date stipula/avvio/termine + durata con derivazione automatica e calendario, importi e periodi, pesi indici, calcolo
 - **Mapping CPV → Tabella D** — associazione CPV → indici ISTAT (serie singola o media ponderata, Art. 11 e Allegato II.2-bis), con fallback sui candidati di famiglia (Art. 11.4) e forzatura indice singolo motivata (Art. 11.5)
-- **Motore di calcolo** — media ponderata delle variazioni (Tabella D) e indice sintetico (TOL), applicazione della formula legale (soglia 5%, coefficiente 80% per servizi/forniture; 3%/90% per lavori), calcolo multi-componente (Art. 13)
+- **Motore di calcolo Lavori (TOL / Pre-TOL) e Servizi/Forniture (Tabella D / Art. 13)** — supporto completo a **Tabella B** (indice sintetico unico, facoltà espunzione TOL `< 4%`) e **Tabella C** (motivazione determina a contrarre, inclusione obbligatoria TOL $\le 4\%$, doppio indice $IS$ di progetto + $IS_{SAL}$ su ripartizione TOL rendicontate), gestione multi-**SAL** (mensili e plurimensili a media Base 100 con arrotondamento *half-up* alla 4ª cifra decimale), **Varianti in corso d'opera Art. 7** (quantitative lett. a e qualitative lett. b con tutela dei SAL già approvati) e regime **Pre-TOL** con soglie automatiche (`3%/90%`, `5%/80%`, D.Lgs. 50/2016)
 - **Trasparenza sui dati ISTAT** — i periodi richiesti senza dato vengono segnalati con i mesi non registrati e il periodo effettivamente usato (fallback)
 - **Vincolo sull'ordine dei periodi** — il periodo base deve precedere il confronto; l'inversione è bloccata con messaggio esplicativo (override riservato, non esposto in UI)
 - **Report V2 strutturato** — dossier completo (e report Markdown classico) con tabella di calcolo leggibile passo-passo (formula, quota eccedente, coefficiente, dettaglio per componente Art. 13), date/flag di contratto e lotto; pronto per stampa/PDF
@@ -240,6 +240,15 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.5.0
+
+- **Workflow completo Lavori TOL — Tabella B / Tabella C, Multi-SAL e Varianti Art. 7:**
+  - **Metodologia alternativa Tabella C (Art. 5, c. 5):** scelta motivata al Passo 2 (non modificabile in esecuzione), inclusione obbligatoria di tutte le TOL anche $\le 4\%$ nell'indice di progetto $IS$ e ripartizione per SAL (`SalTolBreakdownInput.tsx`, modalità a importi o pesi) per il calcolo di $IS_{SAL}$ al netto degli oneri di sicurezza.
+  - **Gestione multi-SAL Lavori (`/cases/{id}/works-sals`, `WorksSalPanel.tsx`):** creazione/modifica/calcolo/approvazione/riapertura/annullamento di SAL mensili e plurimensili a Base 100, grafico andamento SAL (`WorksSalChart.tsx`), aggiornamento SDMX con ricalcolo e migrazione guidata delle pratiche lavori legacy.
+  - **Varianti in corso d'opera (`/cases/{id}/works-variants`, `WorksVariantsPanel.tsx`):** varianti quantitative (Art. 7, c. 1, lett. a) e qualitative (Art. 7, c. 1, lett. b) con applicazione automatica ai SAL successivi all'approvazione, override opzionale per SAL e invarianza dei SAL già approvati (Art. 7, c. 2).
+  - **Hardening & Qualità:** pinning versione Trivy (`0.77.0`) nel `Makefile`, ottimizzazione query DB in `report_v2.py` (eliminazione N+1), validazione `allow_inf_nan=False` e limiti payload in `schemas/works_sal.py`, sanitizzazione HTML in `NotesEditor.tsx` e security header HTTP in `frontend/nginx.conf`.
+  - **Documentazione:** aggiornate `README.md` e `frontend/public/guida.md` con la guida passo-passo alle pratiche TOL e alle relative varianti operative.
 
 ## Novità nella 1.4.1
 

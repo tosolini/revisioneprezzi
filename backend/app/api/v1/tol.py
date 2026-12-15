@@ -298,6 +298,22 @@ def validate_tol_assignments(case_id: UUID, db: Session = Depends(get_db)) -> To
             "Verificare che abbiano priorità nell'assegnazione."
         )
 
+    # Warning Art. 4, c. 4: componente rifiuti TOL.20 per TOL 4, 9, 10, 18, 19
+    waste_trigger_tols = {"TOL.4", "TOL.9", "TOL.10", "TOL.18", "TOL.19"}
+    assigned_codes = {a.tol_code for a in assignments}
+    triggered = sorted(assigned_codes & waste_trigger_tols)
+    has_tol20 = "TOL.20" in assigned_codes
+    if triggered and not has_tol20:
+        warnings.append(
+            f"Art. 4, c. 4 All. II.2-bis: per {', '.join(triggered)} il progettista valuta "
+            "l'eventuale elemento di costo rifiuti tramite TOL.20 e il relativo peso."
+        )
+    elif has_tol20 and not triggered and len(assigned_codes) > 1:
+        warnings.append(
+            "Art. 4, c. 4 All. II.2-bis: fuori da TOL.4, TOL.9, TOL.10, TOL.18 e TOL.19 "
+            "gli oneri rifiuti si intendono già ricompresi all'interno delle singole TOL."
+        )
+
     return TolValidationResponse(
         is_valid=len(errors) == 0, total_weight=total_weight, errors=errors, warnings=warnings
     )

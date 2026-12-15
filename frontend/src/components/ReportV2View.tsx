@@ -290,6 +290,60 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
                 </div>
               )}
             </div>
+
+            {Array.isArray(data.variants) && data.variants.length > 0 && (
+              <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid #e5e7eb' }}>
+                <p style={{ margin: '0 0 10px', fontSize: 13.5, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                  Varianti in corso d&apos;opera (Art. 7 Allegato II.2-bis)
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {data.variants.map((v: any) => (
+                    <div
+                      key={v.id}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        background: 'var(--color-bg-muted)',
+                        border: '1px solid var(--color-border-light)',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                        <span>
+                          <strong>{v.sequence_no} · {v.label}</strong> ·{' '}
+                          {v.variant_type === 'qualitative' ? 'Variante qualitativa (lett. b)' : 'Variante quantitativa (lett. a)'}
+                          {v.approval_date ? ` · approvata il ${new Date(v.approval_date).toLocaleDateString('it-IT')}` : ''}
+                          {v.approval_reference ? ` (${v.approval_reference})` : ''}
+                        </span>
+                        {v.new_contract_amount != null && (
+                          <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                            Importo post-variante: {formatItCurrency(v.new_contract_amount)}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                        {(v.tols_enriched || v.tol_selections || []).map((t: any) => (
+                          <span
+                            key={t.code}
+                            style={{
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              padding: '2px 7px',
+                              borderRadius: 6,
+                              background: t.is_new ? '#f3e8ff' : 'var(--color-bg-card)',
+                              border: '1px solid var(--color-border-light)',
+                            }}
+                          >
+                            {t.code}: {formatItPercent(t.weight_percent ?? t.weight ?? 0, { maxDecimals: 2 })}
+                            {t.is_new ? ' (+nuova)' : ''}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -335,6 +389,60 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
                 </div>
               )}
             </div>
+
+            {Array.isArray(data.variants) && data.variants.length > 0 && (
+              <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid #e5e7eb' }}>
+                <p style={{ margin: '0 0 10px', fontSize: 13.5, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                  Varianti in corso d&apos;opera (Art. 7 Allegato II.2-bis)
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {data.variants.map((v: any) => (
+                    <div
+                      key={v.id}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        background: 'var(--color-bg-muted)',
+                        border: '1px solid var(--color-border-light)',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                        <span>
+                          <strong>{v.sequence_no} · {v.label}</strong> ·{' '}
+                          {v.variant_type === 'qualitative' ? 'Variante qualitativa (lett. b)' : 'Variante quantitativa (lett. a)'}
+                          {v.approval_date ? ` · approvata il ${new Date(v.approval_date).toLocaleDateString('it-IT')}` : ''}
+                          {v.approval_reference ? ` (${v.approval_reference})` : ''}
+                        </span>
+                        {v.new_contract_amount != null && (
+                          <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                            Importo post-variante: {formatItCurrency(v.new_contract_amount)}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                        {(v.tols_enriched || v.tol_selections || []).map((t: any) => (
+                          <span
+                            key={t.code}
+                            style={{
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              padding: '2px 7px',
+                              borderRadius: 6,
+                              background: t.is_new ? '#f3e8ff' : 'var(--color-bg-card)',
+                              border: '1px solid var(--color-border-light)',
+                            }}
+                          >
+                            {t.code}: {formatItPercent(t.weight_percent ?? t.weight ?? 0, { maxDecimals: 2 })}
+                            {t.is_new ? ' (+nuova)' : ''}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -359,38 +467,74 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
 
         <div style={gridStyle}>
           <div>
-            <p style={labelStyle}>Importo Contratto</p>
+            <p style={labelStyle}>
+              {data.works_sal_mode
+                ? (data.effective_contract_amount != null && data.contract_amount != null && Math.abs(data.effective_contract_amount - data.contract_amount) > 0.01
+                    ? 'Importo Contrattuale (post-variante)'
+                    : 'Importo Contrattuale Lavori')
+                : 'Importo Contratto'}
+            </p>
             <p style={{ fontSize: 24, fontWeight: 700, color: 'var(--color-primary)', margin: 0 }}>
-              {data.contract_amount != null
-                ? formatItCurrency(data.contract_amount)
+              {(data.effective_contract_amount ?? data.contract_amount) != null
+                ? formatItCurrency(data.effective_contract_amount ?? data.contract_amount)
                 : 'N/A'
               }
             </p>
+            {data.works_sal_mode && data.effective_contract_amount != null && data.contract_amount != null && Math.abs(data.effective_contract_amount - data.contract_amount) > 0.01 && (
+              <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--color-text-muted)' }}>
+                Originario: {formatItCurrency(data.contract_amount)}
+              </p>
+            )}
           </div>
 
           <div>
-            <p style={labelStyle}>Importo Assoggettabile</p>
+            <p style={labelStyle}>
+              {data.works_sal_mode
+                ? (data.active_sal_label ? `Importo SAL Attiva (${data.active_sal_label})` : 'Importo SAL Attiva')
+                : 'Importo Assoggettabile'}
+            </p>
             <p style={{ fontSize: 24, fontWeight: 700, color: 'var(--color-text-info)', margin: 0 }}>
-              {data.revisable_amount != null
-                ? formatItCurrency(data.revisable_amount)
-                : 'N/A'
+              {data.works_sal_mode && !data.active_sal_label
+                ? 'Nessuna SAL'
+                : data.revisable_amount != null
+                  ? formatItCurrency(data.revisable_amount)
+                  : 'N/A'
               }
             </p>
           </div>
 
           <div>
-            <p style={labelStyle}>Periodo Base (Aggiudicazione)</p>
-            <p style={{ margin: 0 }}>
-              {data.base_period 
-                ? new Date(data.base_period).toLocaleDateString('it-IT')
-                : 'N/A'
+            <p style={labelStyle}>
+              {data.works_sal_mode ? 'Aggiudicazione (Base 100)' : 'Periodo Base (Aggiudicazione)'}
+            </p>
+            <p style={{ margin: 0, fontWeight: data.works_sal_mode ? 600 : 400 }}>
+              {data.works_sal_mode
+                ? (formatMonthYear(data.base_period) || 'N/A')
+                : data.base_period
+                  ? new Date(data.base_period).toLocaleDateString('it-IT')
+                  : 'N/A'
               }
             </p>
           </div>
 
           <div>
-            <p style={labelStyle}>Periodo Confronto (Rilevazione)</p>
-            {(() => {
+            <p style={labelStyle}>
+              {data.works_sal_mode ? 'Finestra Lavorazione SAL Attiva' : 'Periodo Confronto (Rilevazione)'}
+            </p>
+            {data.works_sal_mode ? (
+              (() => {
+                const sYm = formatMonthYear(data.sal_period_start);
+                const eYm = formatMonthYear(data.sal_period_end);
+                if (!sYm || !eYm) {
+                  return <p style={{ margin: 0, color: 'var(--color-text-muted)' }}>Nessuna SAL selezionata</p>;
+                }
+                return (
+                  <p style={{ margin: 0, fontWeight: 600 }}>
+                    {sYm === eYm ? sYm : `dal ${sYm} al ${eYm}`}
+                  </p>
+                );
+              })()
+            ) : (() => {
               const fromYm = formatMonthYear(data.base_period);
               const toYm = formatMonthYear(data.comparison_period);
               const compDate = data.comparison_period
@@ -414,6 +558,40 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
             })()}
           </div>
 
+          {data.works_sal_mode && (data.sals_count ?? 0) > 0 && (
+            <>
+              <div>
+                <p style={labelStyle}>Totale SAL Maturati</p>
+                <p style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                  {formatItCurrency(data.total_sal_amount ?? 0)}
+                </p>
+                {data.progress_percent != null && (
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--color-text-muted)' }}>
+                    Avanzamento: {formatItPercent(data.progress_percent, { decimals: 1 })} ({data.sals_count} SAL)
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <p style={labelStyle}>Totale Revisione Maturata</p>
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: 18,
+                    fontWeight: 700,
+                    color: (data.total_revision_amount ?? 0) > 0
+                      ? 'var(--color-text-revision-down)'
+                      : (data.total_revision_amount ?? 0) < 0
+                        ? 'var(--color-text-revision-up)'
+                        : 'var(--color-text-muted)',
+                  }}
+                >
+                  {formatItCurrency(data.total_revision_amount ?? 0, { signed: true })}
+                </p>
+              </div>
+            </>
+          )}
+
           {data.stipulation_date && (
             <div>
               <p style={labelStyle}>Data stipula</p>
@@ -425,7 +603,7 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
 
           {data.execution_start_date && (
             <div>
-              <p style={labelStyle}>Data emissione SAL</p>
+              <p style={labelStyle}>{data.works_sal_mode ? 'Data avvio lavori' : 'Data emissione SAL'}</p>
               <p style={{ margin: 0 }}>
                 {new Date(data.execution_start_date).toLocaleDateString('it-IT')}
               </p>
@@ -471,7 +649,11 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
           <div>
             <p style={labelStyle}>
-              {data.averaging_mode === 'plurimensile_mean' ? 'Indice Base Normalizzato' : 'Indice Sintetico Base'}
+              {data.works_sal_mode
+                ? 'Indice Sintetico Base (Aggiudicazione · Base 100)'
+                : data.averaging_mode === 'plurimensile_mean'
+                  ? 'Indice Base Normalizzato'
+                  : 'Indice Sintetico Base'}
             </p>
             <p style={{ fontSize: 36, fontWeight: 700, color: 'var(--color-primary)', margin: 0 }}>
               {data.synthetic_index_base != null
@@ -479,25 +661,103 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
                 : 'N/A'
               }
             </p>
-            {data.averaging_mode === 'plurimensile_mean' && data.plurimensile_detail?.raw_base_value != null && (
+            {data.works_sal_mode ? (
               <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
-                Valore ISTAT grezzo: {formatItNumber(data.plurimensile_detail.raw_base_value, { decimals: 2 })} → base 100
+                Fissato a 100 al mese di aggiudicazione ({formatMonthYear(data.award_base_period) || '—'})
               </p>
+            ) : (
+              data.averaging_mode === 'plurimensile_mean' && data.plurimensile_detail?.raw_base_value != null && (
+                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
+                  Valore ISTAT grezzo: {formatItNumber(data.plurimensile_detail.raw_base_value, { decimals: 2 })} → base 100
+                </p>
+              )
             )}
           </div>
 
           <div>
             <p style={labelStyle}>
-              {data.averaging_mode === 'plurimensile_mean' ? 'Media Indice Periodo SAL' : 'Indice Sintetico Confronto'}
+              {data.works_sal_mode
+                ? (data.calculation_method === 'tabella_c'
+                    ? (data.sal_detail?.sal_type === 'monthly'
+                        ? 'Indice Base 100 SAL (ISSAL Mensile)'
+                        : 'Media Indice SAL Attiva (ISSAL)')
+                    : (data.sal_detail?.sal_type === 'monthly'
+                        ? 'Indice Base 100 SAL Attiva (Mensile)'
+                        : 'Media Indice Periodo SAL Attiva'))
+                : data.averaging_mode === 'plurimensile_mean'
+                  ? 'Media Indice Periodo SAL'
+                  : 'Indice Sintetico Confronto'}
             </p>
             <p style={{ fontSize: 36, fontWeight: 700, color: 'var(--color-text-info)', margin: 0 }}>
               {data.synthetic_index_comparison != null
-                ? formatItNumber(data.synthetic_index_comparison, { decimals: data.averaging_mode === 'plurimensile_mean' ? 4 : 2 })
+                ? formatItNumber(data.synthetic_index_comparison, { decimals: (data.works_sal_mode || data.averaging_mode === 'plurimensile_mean') ? 4 : 2 })
                 : 'N/A'
               }
             </p>
+            {data.works_sal_mode && (
+              <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
+                {data.sal_detail
+                  ? `${data.sal_detail.sal_label} · ${data.sal_detail.sal_type === 'monthly' ? '1 mese (punto 6.a)' : `media ${data.sal_detail.months_count} mesi (punto 6.b)`}${data.calculation_method === 'tabella_c' && data.project_comparison_value != null ? ` · IS progetto: ${formatItNumber(data.project_comparison_value, { decimals: 4 })} (${formatItPercent(data.project_variation_percent ?? 0, { decimals: 2, signed: true })})` : ''}`
+                  : 'Seleziona o calcola una SAL dal pannello sottostante'}
+              </p>
+            )}
           </div>
         </div>
+        {data.works_sal_mode && Array.isArray(data.base_100_indices) && data.base_100_indices.length > 0 && (
+          <div style={{ marginTop: 20 }}>
+            <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
+              Ancoraggio Base 100 al mese di aggiudicazione (Allegato II.2-bis, {data.calculation_method === 'tabella_c' ? 'Tabella C' : 'Tabella B, punti 2 e 3'})
+              {data.active_variant && (
+                <span style={{ marginLeft: 8, fontSize: 11.5, fontWeight: 700, color: '#6d28d9' }}>
+                  · Composizione TOL da {data.active_variant.label}
+                </span>
+              )}
+            </p>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, border: '1px solid #e5e7eb' }}>
+                <thead>
+                  <tr style={{ background: 'var(--color-bg-offset)' }}>
+                    <th style={thStyle}>TOL</th>
+                    <th style={thStyle}>Serie ISTAT</th>
+                    <th style={thStyle}>Peso %</th>
+                    <th style={thStyle}>Valore ISTAT grezzo (mo)</th>
+                    <th style={thStyle}>Osservazione</th>
+                    <th style={thStyle}>Base Normalizzata</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.base_100_indices.map((row: any, idx: number) => (
+                    <tr key={idx} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                      <td style={{ ...tdStyle, fontFamily: 'monospace', fontWeight: 700 }}>
+                        {row.tol_code || 'Pre-TOL'}
+                      </td>
+                      <td style={tdStyle}>
+                        <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{row.series_id}</span>
+                        {data.series_labels?.[row.series_id] && (
+                          <div style={{ fontSize: 11, fontStyle: 'italic', color: 'var(--color-text-muted)' }}>
+                            {data.series_labels[row.series_id]}
+                          </div>
+                        )}
+                      </td>
+                      <td style={tdStyle}>{row.weight != null ? formatItPercent(row.weight, { maxDecimals: 2 }) : '—'}</td>
+                      <td style={{ ...tdStyle, fontFamily: 'monospace' }}>
+                        {row.raw_base_value != null ? formatItNumber(row.raw_base_value, { decimals: 2 }) : 'Mancante'}
+                      </td>
+                      <td style={{ ...tdStyle, fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+                        {row.used_base_period
+                          ? `${formatMonthYear(row.used_base_period) || row.used_base_period}${row.base_exact ? ' (definitiva)' : ' (fallback)'}`
+                          : '—'}
+                      </td>
+                      <td style={{ ...tdStyle, fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-primary)' }}>
+                        100,00
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         {data.series_id && (
           <div style={{ marginTop: 16, background: 'var(--color-bg-offset)', borderRadius: 8, padding: '12px 16px' }}>
             <p style={{ ...labelStyle, marginBottom: 4 }}>Serie ISTAT utilizzata per il confronto</p>
@@ -510,7 +770,11 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
         {data.components && data.components.length > 0 && (
           <div style={{ marginTop: 20 }}>
             <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
-              Calcolo ponderato per componente (Tabella D punto 7)
+              {data.works_sal_mode
+                ? (data.calculation_method === 'tabella_c'
+                    ? 'Indice specifico SAL attiva (ISSAL · sole TOL rendicontate netto sicurezza)'
+                    : 'Componenti ponderate su SAL attiva (Base 100 → Periodo SAL)')
+                : 'Calcolo ponderato per componente (Tabella D punto 7)'}
             </p>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, border: '1px solid #e5e7eb' }}>
@@ -646,6 +910,16 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
             <p style={{ fontSize: 13, margin: 0 }}>{data.reference || 'N/A'}</p>
           </div>
         </div>
+        {data.works_calculation_method === 'tabella_c' && (
+          <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--color-bg-info)', border: '1px solid var(--color-border-info)', color: 'var(--color-text-info)', fontSize: 12, lineHeight: 1.45 }}>
+            <strong>Metodologia alternativa Tabella C (Art. 5, c. 5 Allegato II.2-bis):</strong> tutte le TOL di progetto (comprese quelle &le; 4%) concorrono all&apos;indice sintetico di attivazione IS; ciascun SAL liquida in base al proprio indice specifico ISSAL (netto oneri sicurezza) applicato a SAL_cpx comprensivo sicurezza.
+            {data.tabella_c_motivation && (
+              <div style={{ marginTop: 4 }}>
+                <strong>Motivazione determina a contrarre:</strong> {data.tabella_c_motivation}
+              </div>
+            )}
+          </div>
+        )}
         {data.art60_applicable === false && (
           <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--color-bg-warning, #fffbeb)', border: '1px solid var(--color-border-warning, #f59e0b)', color: 'var(--color-text-warning, #92400e)', fontSize: 12, lineHeight: 1.45 }}>
             <strong>Avviso normativo (D.Lgs. 50/2016):</strong> per procedure fino al 30/06/2023 non si applica l’art. 60 del D.Lgs. 36/2023; la revisione segue i prezzari regionali aggiornati (disciplina speciale prorogata per il 2026 dalla L. 199/2025, art. 1, c. 490) o la clausola contrattuale ex art. 106.
@@ -688,6 +962,31 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
             Ciclo #{activeCycleLabel.sequenceNo} · {activeCycleLabel.comparisonPeriod} · {activeCycleLabel.statusLabel}
           </span>
         )}
+        {!activeCycleLabel && (() => {
+          const calcSec = getSectionByTitle('Risultato Calcolo')?.data;
+          if (!calcSec?.works_sal_mode || !calcSec?.active_sal_label) return null;
+          const sYm = formatMonthYear(calcSec.active_sal_period_start);
+          const eYm = formatMonthYear(calcSec.active_sal_period_end);
+          return (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '5px 12px',
+                borderRadius: 999,
+                fontSize: 12.5,
+                fontWeight: 600,
+                background: 'var(--color-bg-info)',
+                color: 'var(--color-text-info)',
+                border: '1px solid var(--color-border-light)',
+              }}
+            >
+              {calcSec.active_sal_label}
+              {sYm && eYm ? ` · ${sYm === eYm ? sYm : `${sYm} → ${eYm}`}` : ''}
+            </span>
+          );
+        })()}
       </div>
       
       {renderContractData()}

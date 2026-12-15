@@ -574,7 +574,7 @@ _TOL_MASTER_SEED: list[tuple[str, int, str, str, bool, str]] = [
             "adduzione e di scarico, i raccordi, le valvole, le pompe, i filtri, la "
             "ghiaia e sabbia, le centrifughe, le coclee, i ventilatori, ecc."
         ),
-        True,
+        False,
         "Impianti specifici per trattamento acque",
     ),
     (
@@ -594,7 +594,7 @@ _TOL_MASTER_SEED: list[tuple[str, int, str, str, bool, str]] = [
             "monitoraggio e diagnostica, i cavi elettrici e di trasmissione dati, le "
             "canalizzazioni."
         ),
-        True,
+        False,
         "Segnaletica e sicurezza traffico. Esclude: tralicci, pali, fondazioni",
     ),
     (
@@ -608,7 +608,7 @@ _TOL_MASTER_SEED: list[tuple[str, int, str, str, bool, str]] = [
             "di dilatazione, giunzioni, sistemi di fissaggio, dispositivi antivibranti, "
             "attraversamenti pedonali, ecc."
         ),
-        True,
+        False,
         "Specifico per armamento ferroviario. Rifiuti: TOL.20",
     ),
     (
