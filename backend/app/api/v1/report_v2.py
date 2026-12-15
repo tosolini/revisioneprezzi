@@ -466,7 +466,6 @@ def generate_report_v2(
             "sals_count": works_sal_summary.get("sals_count", 0),
             **_extract_contract_dates(contract, v2_state),
         }
-        revisable = amounts_data["revisable_amount"]
         base_period_val = award_bp
         comparison_period_val = amounts_data["comparison_period"]
     else:
