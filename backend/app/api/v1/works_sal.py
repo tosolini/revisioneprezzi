@@ -254,9 +254,12 @@ def create_works_variant(
 ):
     case = _case_or_404(db, case_id)
     try:
+        works_ctx = svc.resolve_works_context(db, case.id)
         out = var_svc.create_variant(
             db,
             case_id=case.id,
+            works_ctx=works_ctx,
+            calculate_sal_fn=svc.calculate_sal,
             label=payload.label,
             variant_type=payload.variant_type,
             approval_date=payload.approval_date,
@@ -281,9 +284,12 @@ def update_works_variant(
     case = _case_or_404(db, case_id)
     variant = _variant_or_404(db, case.id, variant_id)
     try:
+        works_ctx = svc.resolve_works_context(db, case.id)
         out = var_svc.update_variant(
             db,
             variant,
+            works_ctx=works_ctx,
+            calculate_sal_fn=svc.calculate_sal,
             label=payload.label,
             variant_type=payload.variant_type,
             approval_date=payload.approval_date,
@@ -306,7 +312,7 @@ def delete_works_variant(case_id: str, variant_id: str, db: Session = Depends(ge
     case = _case_or_404(db, case_id)
     variant = _variant_or_404(db, case.id, variant_id)
     try:
-        stats = var_svc.delete_variant(db, variant)
+        stats = var_svc.delete_variant(db, variant, calculate_sal_fn=svc.calculate_sal)
     except PermissionError as exc:
         raise HTTPException(409, str(exc))
     log_audit(db, "works_variant.deleted", case_id=case.id, user_id=None)

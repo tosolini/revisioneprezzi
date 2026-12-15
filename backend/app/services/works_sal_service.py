@@ -129,7 +129,8 @@ def resolve_works_context(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
                     contract_amount = val
                     break
             except (TypeError, ValueError):
-                pass
+                # Valore non numerico in fallback: passa al candidato successivo
+                continue
 
     indices_config: dict[str, Any] | None = None
     series_ids: list[str] = []

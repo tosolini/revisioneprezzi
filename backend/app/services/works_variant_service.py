@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import date
 from typing import Any
 
@@ -245,10 +246,12 @@ def list_variants_serialized(
     return out
 
 
-def _realign_unapproved_sals(db: Session, case_id: uuid.UUID) -> dict[str, int]:
+def _realign_unapproved_sals(
+    db: Session,
+    case_id: uuid.UUID,
+    calculate_sal_fn: Callable[[Session, WorksSal], dict[str, Any]] | None = None,
+) -> dict[str, int]:
     """Riallinea solo le SAL non approvate dopo modifica varianti, preservando quelle approvate."""
-    from app.services.works_sal_service import calculate_sal
-
     variants = load_variants(db, case_id)
     valid_ids = {v.id for v in variants}
     sals = (
@@ -297,8 +300,11 @@ def _realign_unapproved_sals(db: Session, case_id: uuid.UUID) -> dict[str, int]:
     waiting_data = 0
     planned = 0
     for sal in targets:
+        if calculate_sal_fn is None:
+            planned += 1
+            continue
         try:
-            out = calculate_sal(db, sal)
+            out = calculate_sal_fn(db, sal)
             if out["status"] == "calculated":
                 calculated += 1
             elif out["status"] == "waiting_data":
@@ -319,19 +325,16 @@ def _realign_unapproved_sals(db: Session, case_id: uuid.UUID) -> dict[str, int]:
     }
 
 
-def _check_works_tol_case(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
-    from app.services.works_sal_service import resolve_works_context
-
-    ctx = resolve_works_context(db, case_id)
-    if ctx["contract_type"] and ctx["contract_type"] != "works":
+def _check_works_tol_case(works_ctx: dict[str, Any]) -> dict[str, Any]:
+    if works_ctx["contract_type"] and works_ctx["contract_type"] != "works":
         raise ValueError("Le varianti Art. 7 sono disponibili solo per contratti di lavori.")
-    if ctx["works_pre_tol"]:
+    if works_ctx["works_pre_tol"]:
         raise ValueError(
             "Le varianti ex Art. 7 Allegato II.2-bis si applicano agli appalti con indici TOL."
         )
-    if not ctx["project_tols"]:
+    if not works_ctx["project_tols"]:
         raise ValueError("Configurare prima le TOL di progetto per poter registrare una variante.")
-    return ctx
+    return works_ctx
 
 
 def create_variant(
@@ -341,12 +344,14 @@ def create_variant(
     variant_type: str,
     approval_date: date,
     tol_selections: list[Any],
+    works_ctx: dict[str, Any],
+    calculate_sal_fn: Callable[[Session, WorksSal], dict[str, Any]] | None = None,
     label: str | None = None,
     approval_reference: str | None = None,
     new_contract_amount: float | None = None,
     notes: str | None = None,
 ) -> dict[str, Any]:
-    ctx = _check_works_tol_case(db, case_id)
+    ctx = _check_works_tol_case(works_ctx)
     award_base = ctx["award_base_period"]
     if award_base is not None and approval_date < award_base:
         raise ValueError(
@@ -398,7 +403,7 @@ def create_variant(
     db.commit()
     db.refresh(variant)
 
-    realign_stats = _realign_unapproved_sals(db, case_id)
+    realign_stats = _realign_unapproved_sals(db, case_id, calculate_sal_fn)
     serialized = serialize_variant(
         db, variant, prev_codes, locked_variant_ids(db, case_id)
     )
@@ -409,6 +414,8 @@ def update_variant(
     db: Session,
     variant: WorksVariant,
     *,
+    works_ctx: dict[str, Any],
+    calculate_sal_fn: Callable[[Session, WorksSal], dict[str, Any]] | None = None,
     label: str | None = None,
     variant_type: str | None = None,
     approval_date: date | None = None,
@@ -424,7 +431,7 @@ def update_variant(
             "modificarla (Art. 7, c. 2 Allegato II.2-bis)."
         )
 
-    ctx = _check_works_tol_case(db, variant.case_id)
+    ctx = _check_works_tol_case(works_ctx)
     new_date = approval_date if approval_date is not None else variant.approval_date
     award_base = ctx["award_base_period"]
     if award_base is not None and new_date < award_base:
@@ -480,14 +487,19 @@ def update_variant(
     db.commit()
     db.refresh(variant)
 
-    realign_stats = _realign_unapproved_sals(db, variant.case_id)
+    realign_stats = _realign_unapproved_sals(db, variant.case_id, calculate_sal_fn)
     serialized = serialize_variant(
         db, variant, prev_codes, locked_variant_ids(db, variant.case_id)
     )
     return {"variant": serialized, **realign_stats}
 
 
-def delete_variant(db: Session, variant: WorksVariant) -> dict[str, int]:
+def delete_variant(
+    db: Session,
+    variant: WorksVariant,
+    *,
+    calculate_sal_fn: Callable[[Session, WorksSal], dict[str, Any]] | None = None,
+) -> dict[str, int]:
     if variant.id in locked_variant_ids(db, variant.case_id):
         raise PermissionError(
             "Variante già applicata a SAL approvate: riaprire le relative SAL prima di "
@@ -502,4 +514,4 @@ def delete_variant(db: Session, variant: WorksVariant) -> dict[str, int]:
     db.delete(variant)
     db.commit()
 
-    return _realign_unapproved_sals(db, case_id)
+    return _realign_unapproved_sals(db, case_id, calculate_sal_fn)

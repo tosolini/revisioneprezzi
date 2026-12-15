@@ -445,11 +445,12 @@ def test_works_sal_full_api_lifecycle_and_deletion(client, db, monkeypatch):
         )
         assert r_app.status_code == 200
         assert r_app.json()["sal"]["status"] == "approved"
-        assert client.patch(
+        r_patch_locked = client.patch(
             f"/api/v1/cases/{case_id}/works-sals/{sal1_id}", json={"amount": 90000.0}
-        ).status_code == 409
-        r_delete = client.delete(f"/api/v1/cases/{case_id}/works-sals/{sal1_id}")
-        assert r_delete.status_code == 409
+        )
+        assert r_patch_locked.status_code == 409
+        r_del_locked = client.delete(f"/api/v1/cases/{case_id}/works-sals/{sal1_id}")
+        assert r_del_locked.status_code == 409
 
         # 7. Refresh SDMX + recalculate-all promuove SAL #2 da waiting_data a calculated
         from app.api.v1 import indices as indices_api
@@ -520,12 +521,13 @@ def test_works_sal_full_api_lifecycle_and_deletion(client, db, monkeypatch):
             .first()
         )
         assert audit_row is not None
-        assert client.post(
+        r_void = client.post(
             f"/api/v1/cases/{case_id}/works-sals/{sal2_id}/void",
             json={"reason": "SAL errata"},
-        ).status_code == 200
-        r_delete_sal2 = client.delete(f"/api/v1/cases/{case_id}/works-sals/{sal2_id}")
-        assert r_delete_sal2.status_code == 204
+        )
+        assert r_void.status_code == 200
+        r_del_sal2 = client.delete(f"/api/v1/cases/{case_id}/works-sals/{sal2_id}")
+        assert r_del_sal2.status_code == 204
 
         # 11. Eliminazione pratica con FK circolare works_sal <-> revision_result va a buon fine
         r_del = client.delete(f"/api/v1/cases/{case_id}")

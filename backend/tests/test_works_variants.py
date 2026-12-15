@@ -387,15 +387,13 @@ def test_variants_art7_c2_preserves_approved_and_updates_subsequent_tabella_b(cl
             ).status_code
             == 200
         )
-        assert (
-            client.patch(
-                f"/api/v1/cases/{case_id}/works-variants/{var1_id}",
-                json={"label": "Modifica illecita"},
-            ).status_code
-            == 409
+        r_patch_locked = client.patch(
+            f"/api/v1/cases/{case_id}/works-variants/{var1_id}",
+            json={"label": "Modifica illecita"},
         )
-        delete_resp = client.delete(f"/api/v1/cases/{case_id}/works-variants/{var1_id}")
-        assert delete_resp.status_code == 409
+        assert r_patch_locked.status_code == 409
+        r_del_locked = client.delete(f"/api/v1/cases/{case_id}/works-variants/{var1_id}")
+        assert r_del_locked.status_code == 409
 
         # SAL #3 con override esplicito a Originaria nonostante approval_date <= period_start
         r_s3 = client.post(
