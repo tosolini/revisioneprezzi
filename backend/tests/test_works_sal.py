@@ -448,7 +448,8 @@ def test_works_sal_full_api_lifecycle_and_deletion(client, db, monkeypatch):
         assert client.patch(
             f"/api/v1/cases/{case_id}/works-sals/{sal1_id}", json={"amount": 90000.0}
         ).status_code == 409
-        assert client.delete(f"/api/v1/cases/{case_id}/works-sals/{sal1_id}").status_code == 409
+        r_delete = client.delete(f"/api/v1/cases/{case_id}/works-sals/{sal1_id}")
+        assert r_delete.status_code == 409
 
         # 7. Refresh SDMX + recalculate-all promuove SAL #2 da waiting_data a calculated
         from app.api.v1 import indices as indices_api
