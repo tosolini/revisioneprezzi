@@ -117,6 +117,12 @@ class MultiComponentRequest(BaseModel):
     threshold_percent_override: float | None = Field(default=None, ge=0, le=100)
     recognition_rate_percent_override: float | None = Field(default=None, ge=0, le=100)
     averaging_mode: Literal["point", "plurimensile_mean"] = Field(default="point")
+    apply_only_exceeding_components: bool = Field(
+        default=False,
+        description=(
+            "Art. 13 c. 1 lett. e): applica revisione solo a prestazioni con |V_i| > soglia"
+        ),
+    )
 
 
 def _raise_inverted_periods(base_period: date, comparison_period: date) -> None:
@@ -142,7 +148,9 @@ class CoverageRequest(BaseModel):
 
     components: dict[str, float] = Field(..., description="Mappa series_id: peso_percentuale")
     base_period: date
-    comparison_period: date
+    comparison_period: date | None = None
+    sal_period_start: date | None = None
+    sal_period_end: date | None = None
 
 
 @router.post("/coverage")
@@ -156,8 +164,19 @@ def period_coverage(request: CoverageRequest, db: Session = Depends(get_db)) -> 
     Arricchita con `saved_query` per offrire ⟳ Ricarica dati quando il periodo
     non ha dati sufficienti ma esiste una query SDMX salvata.
     """
+    eff_comp = (
+        request.comparison_period
+        or request.sal_period_end
+        or request.sal_period_start
+        or request.base_period
+    )
     coverage = calculate_period_coverage(
-        db, request.components, request.base_period, request.comparison_period
+        db,
+        request.components,
+        request.base_period,
+        eff_comp,
+        sal_period_start=request.sal_period_start,
+        sal_period_end=request.sal_period_end,
     )
     # Arricchisci con query SDMX salvata più recente per serie (forma breve come in /indices/search)
     try:
@@ -248,7 +267,7 @@ def period_coverage(request: CoverageRequest, db: Session = Depends(get_db)) -> 
         logger.warning("Failed to enrich period coverage metadata: %s", exc, exc_info=True)
     return {
         "base_period": request.base_period.isoformat(),
-        "comparison_period": request.comparison_period.isoformat(),
+        "comparison_period": eff_comp.isoformat(),
         "series": coverage,
     }
 
@@ -336,6 +355,7 @@ def calculate_multi_component(
             threshold_override=request.threshold_percent_override,
             recognition_override=request.recognition_rate_percent_override,
             averaging_mode=request.averaging_mode,
+            apply_only_exceeding_components=request.apply_only_exceeding_components,
         )
 
         if "error" in result:

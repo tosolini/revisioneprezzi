@@ -89,12 +89,55 @@ export function EditorStyle() {
   return <style>{RICH_CSS}</style>
 }
 
-// Rendering HTML prodotto dall'editor (solo contenuto utente, niente script).
+const ALLOWED_RICH_TAGS = new Set([
+  'P', 'BR', 'STRONG', 'B', 'EM', 'I', 'U', 'S',
+  'UL', 'OL', 'LI', 'BLOCKQUOTE', 'CODE', 'PRE',
+  'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'A',
+])
+
+function sanitizeRichHtml(raw: string): string {
+  if (!raw) return ''
+  const doc = new DOMParser().parseFromString(raw, 'text/html')
+  const walk = (parent: Node) => {
+    for (const child of Array.from(parent.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) continue
+      if (child.nodeType !== Node.ELEMENT_NODE) {
+        child.remove()
+        continue
+      }
+      const el = child as HTMLElement
+      if (!ALLOWED_RICH_TAGS.has(el.tagName)) {
+        el.replaceWith(document.createTextNode(el.textContent ?? ''))
+        continue
+      }
+      for (const attr of Array.from(el.attributes)) {
+        if (el.tagName === 'A' && attr.name === 'href') {
+          const href = attr.value.trim()
+          if (!/^https?:\/\//i.test(href)) {
+            el.removeAttribute('href')
+          }
+        } else {
+          el.removeAttribute(attr.name)
+        }
+      }
+      if (el.tagName === 'A' && el.hasAttribute('href')) {
+        el.setAttribute('rel', 'noopener noreferrer')
+        el.setAttribute('target', '_blank')
+      }
+      walk(el)
+    }
+  }
+  walk(doc.body)
+  return doc.body.innerHTML
+}
+
+// Rendering HTML prodotto dall'editor con sanitizzazione allowlist lato client.
 export function RichNotes({ html }: { html: string }) {
+  const safeHtml = sanitizeRichHtml(html)
   return (
     <>
       <EditorStyle />
-      <div className="rich-notes" dangerouslySetInnerHTML={{ __html: html }} />
+      <div className="rich-notes" dangerouslySetInnerHTML={{ __html: safeHtml }} />
     </>
   )
 }

@@ -36,10 +36,10 @@ const CONTRACT_TYPES = [
   },
   {
     value: 'mixed' as const,
-    label: 'Misto',
+    label: 'Misto (Servizi + Forniture)',
     icon: '🧩',
     short: 'CPV',
-    description: 'Servizi e forniture combinati',
+    description: 'Servizi e forniture combinati (Art. 13)',
     classification: 'Common Procurement Vocabulary',
     meta: 'Soglia 5% · 80% riconosciuto',
   },
@@ -340,6 +340,22 @@ export default function ContractTypeSelector({
             <br />
             All. II.2-bis, Art. 3
           </div>
+        </div>
+      )}
+      {value === 'mixed' && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 10,
+            fontSize: 12.5,
+            lineHeight: 1.5,
+            background: 'var(--color-bg-info)',
+            color: 'var(--color-text-info)',
+            border: '1px solid var(--color-border-info)',
+          }}
+        >
+          <strong>Contratti misti con componente Lavori (Art. 1, c. 4, Allegato II.2-bis):</strong>{' '}
+          la tipologia &ldquo;Misto&rdquo; in questa sezione riguarda contratti combinati di <em>Servizi e Forniture</em> (soglia 5%, riconoscimento 80%). Se l&apos;appalto include sia <strong>Lavori</strong> (Sezione II, 3%/90% TOL e SAL) sia <strong>Servizi/Forniture</strong> (Sezione III, 5%/80% CPV), gestire le due componenti tramite due pratiche separate.
         </div>
       )}
     </div>

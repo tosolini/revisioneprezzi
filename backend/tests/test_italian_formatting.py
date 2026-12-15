@@ -123,7 +123,7 @@ def test_v2_multi_component_summary_uses_italian_format(db):
     assert "error" not in res
     assert "€ 12.000,00" in res["summary"]
     assert "12,000.00" not in res["summary"]
-    assert "6%" in res["summary"]
+    assert "12,5%" in res["summary"]
 
 
 def test_v1_calculation_uses_italian_format(db):

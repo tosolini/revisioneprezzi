@@ -158,6 +158,27 @@ def _round(val: float, decimals: int = 2) -> float:
     return float(d)
 
 
+def _round_coeff_tabella_b(val: float) -> float:
+    """Arrotonda il coefficiente di revisione alla 4ª cifra decimale (half-up).
+
+    Secondo Allegato II.2-bis, Tabella B, punto 4: l'arrotondamento viene operato
+    per eccesso all'unità superiore qualora la quinta cifra decimale sia >= 5.
+    """
+    d = Decimal(str(val)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    return float(d)
+
+
+def _format_period_label(d: date, freq: str) -> str:
+    norm_freq = (freq or "monthly").lower()
+    if norm_freq == "yearly":
+        norm_freq = "annual"
+    if norm_freq == "quarterly":
+        return _format_quarter(d)
+    if norm_freq == "annual":
+        return d.isoformat()[:4]
+    return d.isoformat()[:7]
+
+
 def _add_months(d: date, n: int) -> date:
     """Somma n mesi a una data (giorno conservato; qui sempre primo del mese)."""
     m = d.month - 1 + n
@@ -601,21 +622,1129 @@ def _calculate_plurimensile_series(
     }, None
 
 
+def _calculate_works_sal_series(
+    db: Session,
+    series_id: str,
+    award_base_period: date,
+    sal_period_start: date,
+    sal_period_end: date,
+    freq: str | None = None,
+    strict_mode: bool = True,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Normalizza una serie a base 100 al mese di aggiudicazione e calcola
+    i valori/la media sul solo periodo di lavorazione della SAL [start, end].
+
+    Ritorna (data, error_info). Se strict_mode=True e mancano osservazioni
+    definitive sul mese base o nella finestra della SAL, ritorna error_info
+    con ``missing_data=True`` e ``missing_periods``.
+    """
+    resolved_freq = freq or _resolve_series_frequency(db, series_id)
+    if resolved_freq == "yearly":
+        resolved_freq = "annual"
+
+    norm_award = _normalize_to_frequency(award_base_period, resolved_freq)
+    expected = _expected_periods_in_range(sal_period_start, sal_period_end, resolved_freq)
+    norm_start = expected[0]
+    norm_end = expected[-1]
+
+    if strict_mode:
+        base_obs = get_strict_index_observation(db, series_id, norm_award, resolved_freq)
+        missing_sal = get_missing_strict_periods_in_range(
+            db, series_id, sal_period_start, sal_period_end, resolved_freq
+        )
+        missing_labels: list[str] = []
+        if base_obs is None:
+            missing_labels.append(f"base {_format_period_label(norm_award, resolved_freq)}")
+        missing_labels.extend(_format_period_label(p, resolved_freq) for p in missing_sal)
+        if missing_labels:
+            return None, {
+                "missing_data": True,
+                "series_id": series_id,
+                "missing_periods": missing_labels,
+                "message": (
+                    f"Dati definitivi mancanti per {series_id}: "
+                    f"{', '.join(missing_labels[:8])}"
+                    + (f" (+{len(missing_labels) - 8})" if len(missing_labels) > 8 else "")
+                ),
+            }
+        base_raw = float(base_obs[0])
+        used_base = base_obs[1]
+        base_exact = True
+    else:
+        base_raw_opt, used_base_opt, base_exact = _get_index_observation(
+            db, series_id, award_base_period, resolved_freq
+        )
+        if base_raw_opt is None or used_base_opt is None:
+            return None, {
+                "missing_data": True,
+                "series_id": series_id,
+                "missing_periods": [_format_period_label(norm_award, resolved_freq)],
+                "message": f"Indice {series_id} non trovato per periodo base {award_base_period}",
+            }
+        base_raw = float(base_raw_opt)
+        used_base = used_base_opt
+
+    if base_raw == 0:
+        return None, {
+            "missing_data": False,
+            "series_id": series_id,
+            "missing_periods": [],
+            "message": f"Valore base nullo (0) per la serie {series_id}",
+        }
+
+    rows = (
+        db.query(IndexObservation)
+        .filter(
+            IndexObservation.series_id == series_id,
+            IndexObservation.ref_period >= norm_start,
+            IndexObservation.ref_period <= norm_end,
+            IndexObservation.is_definitive.is_(True),
+        )
+        .order_by(IndexObservation.ref_period.asc())
+        .all()
+    )
+    obs_by_period: dict[date, float] = {r.ref_period: float(r.value) for r in rows}
+
+    raw_points: list[tuple[date, float]] = []
+    missing_sal_labels: list[str] = []
+    for p in expected:
+        if p in obs_by_period:
+            raw_points.append((p, obs_by_period[p]))
+        elif not strict_mode:
+            fb_val, fb_used, _ = _get_index_observation(db, series_id, p, resolved_freq)
+            if fb_val is not None and fb_used is not None:
+                raw_points.append((p, float(fb_val)))
+            missing_sal_labels.append(_format_period_label(p, resolved_freq))
+        else:
+            missing_sal_labels.append(_format_period_label(p, resolved_freq))
+
+    if not raw_points:
+        return None, {
+            "missing_data": True,
+            "series_id": series_id,
+            "missing_periods": missing_sal_labels or [
+                _format_period_label(p, resolved_freq) for p in expected
+            ],
+            "message": f"Nessuna osservazione definitiva per {series_id} nel periodo SAL",
+        }
+
+    monthly_points: list[dict[str, Any]] = []
+    base_link_applied_any = False
+    last_link_info: BaseLinkInfo | None = None
+
+    for pt_date, pt_raw in raw_points:
+        if pt_date == used_base:
+            eff_val = pt_raw
+            norm_val = 100.0
+            link = BaseLinkInfo(applied=False)
+        else:
+            link = resolve_base_link(db, series_id, award_base_period, pt_date, pt_raw)
+            eff_val = (
+                link.homogenized_comp_value
+                if link.applied and link.homogenized_comp_value is not None
+                else pt_raw
+            )
+            if link.applied:
+                base_link_applied_any = True
+                last_link_info = link
+            norm_val = (eff_val / base_raw) * 100.0
+
+        delta_pct = norm_val - 100.0
+        monthly_points.append(
+            {
+                "period": pt_date.isoformat(),
+                "raw_value": _round(pt_raw, 4),
+                "homogenized_value": _round(eff_val, 4) if link.applied else None,
+                "normalized_value": _round(norm_val, 4),
+                "delta_percent": _round(delta_pct, 4),
+                "_exact_norm": norm_val,
+            }
+        )
+
+    mean_norm_exact = sum(pt["_exact_norm"] for pt in monthly_points) / len(monthly_points)
+    mean_norm_rounded = _round(mean_norm_exact, 4)
+    coeff_raw = (mean_norm_exact - 100.0) / 100.0
+    coeff_rounded = _round_coeff_tabella_b(coeff_raw)
+    variation_rounded = _round(coeff_rounded * 100.0, 2)
+
+    clean_points = [
+        {k: v for k, v in pt.items() if k != "_exact_norm"} for pt in monthly_points
+    ]
+    exact_by_period = {pt["period"]: pt["_exact_norm"] for pt in monthly_points}
+
+    return {
+        "series_id": series_id,
+        "frequency": resolved_freq,
+        "raw_base_value": _round(base_raw, 4),
+        "raw_start_value": _round(raw_points[0][1], 4),
+        "raw_end_value": _round(raw_points[-1][1], 4),
+        "normalized_base_value": 100.0,
+        "mean_normalized_value": mean_norm_rounded,
+        "mean_normalized_exact": mean_norm_exact,
+        "revision_coefficient": coeff_rounded,
+        "variation_percent": variation_rounded,
+        "periods_count": len(clean_points),
+        "expected_periods_count": len(expected),
+        "missing_periods": missing_sal_labels,
+        "monthly_points": clean_points,
+        "exact_by_period": exact_by_period,
+        "used_base_period": used_base.isoformat(),
+        "used_start_period": raw_points[0][0].isoformat(),
+        "used_end_period": raw_points[-1][0].isoformat(),
+        "base_exact": base_exact,
+        "base_link_applied": base_link_applied_any,
+        "base_link_info": last_link_info,
+    }, None
+
+
+def _validate_works_sal_period_and_amount(
+    award_base_period: date,
+    sal_period_start: date,
+    sal_period_end: date,
+    amount: float,
+) -> tuple[date, date, date] | dict[str, Any]:
+    norm_award = date(award_base_period.year, award_base_period.month, 1)
+    norm_start = date(sal_period_start.year, sal_period_start.month, 1)
+    norm_end = date(sal_period_end.year, sal_period_end.month, 1)
+
+    if norm_start < norm_award:
+        return {
+            "error": (
+                "L'inizio del periodo della SAL non può precedere il mese di aggiudicazione "
+                f"({norm_award.strftime('%Y-%m')})."
+            ),
+            "missing_data": False,
+        }
+    if norm_end < norm_start:
+        return {
+            "error": "La fine del periodo della SAL deve essere uguale o successiva all'inizio.",
+            "missing_data": False,
+        }
+    if amount <= 0:
+        return {
+            "error": "L'importo maturato della SAL deve essere maggiore di zero.",
+            "missing_data": False,
+        }
+    return norm_award, norm_start, norm_end
+
+
+def _fetch_works_sal_series_map(
+    db: Session,
+    series_ids: list[str],
+    norm_award: date,
+    norm_start: date,
+    norm_end: date,
+    strict_mode: bool,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None]:
+    """Carica e normalizza a Base 100 ogni serie univoca richiesta dalla SAL."""
+    unique_sids = list(dict.fromkeys(series_ids))
+    freq_by_id = _freq_batch(db, unique_sids)
+    series_map: dict[str, dict[str, Any]] = {}
+    missing_errors: list[dict[str, Any]] = []
+    other_errors: list[str] = []
+
+    for sid in unique_sids:
+        res_s, err_s = _calculate_works_sal_series(
+            db=db,
+            series_id=sid,
+            award_base_period=norm_award,
+            sal_period_start=norm_start,
+            sal_period_end=norm_end,
+            freq=freq_by_id.get(sid, "monthly"),
+            strict_mode=strict_mode,
+        )
+        if err_s is not None or res_s is None:
+            if err_s and err_s.get("missing_data"):
+                missing_errors.append(err_s)
+            else:
+                other_errors.append(err_s["message"] if err_s else f"Errore serie {sid}")
+            continue
+        series_map[sid] = res_s
+
+    if missing_errors or other_errors:
+        msgs = [e["message"] for e in missing_errors] + other_errors
+        return {}, {
+            "error": "\n".join(msgs),
+            "missing_data": len(missing_errors) > 0,
+            "missing_by_series": {
+                e["series_id"]: e["missing_periods"] for e in missing_errors
+            },
+        }
+    return series_map, None
+
+
+def _aggregate_weighted_sal_index(
+    series_map: dict[str, dict[str, Any]],
+    weighted_items: list[dict[str, Any]],
+    sal_type: str,
+    p_start_lbl: str,
+    p_end_lbl: str,
+) -> dict[str, Any]:
+    """Aggrega più serie normalizzate Base 100 in un indice sintetico e relativo coeff."""
+    series_results: list[dict[str, Any]] = []
+    for item in weighted_items:
+        sid = str(item["series_id"])
+        sr = series_map[sid]
+        series_results.append(
+            {
+                **sr,
+                "weight": float(item["weight"]),
+                "tol_code": item.get("tol_code"),
+                "sal_amount_net": item.get("amount"),
+            }
+        )
+
+    is_px_exact = sum(
+        (sr["weight"] / 100.0) * sr["mean_normalized_exact"] for sr in series_results
+    )
+    is_px = _round(is_px_exact, 4)
+
+    period_sets = [tuple(pt["period"] for pt in sr["monthly_points"]) for sr in series_results]
+    synthetic_monthly_points: list[dict[str, Any]] = []
+    if period_sets and all(ps == period_sets[0] for ps in period_sets):
+        for p_str in period_sets[0]:
+            val_t = sum(
+                (sr["weight"] / 100.0) * sr["exact_by_period"][p_str]
+                for sr in series_results
+            )
+            synthetic_monthly_points.append(
+                {
+                    "period": p_str,
+                    "normalized_value": _round(val_t, 4),
+                    "delta_percent": _round(val_t - 100.0, 4),
+                }
+            )
+
+    raw_coeff = (is_px_exact - 100.0) / 100.0
+    coeff = _round_coeff_tabella_b(raw_coeff)
+    coeff_dec = Decimal(str(coeff))
+    variation_percent = float((coeff_dec * Decimal("100")).quantize(Decimal("0.01")))
+
+    base_link_notes: list[str] = []
+    comp_details: list[dict[str, Any]] = []
+    comp_pluri_rows: list[dict[str, Any]] = []
+    for sr in series_results:
+        link_info: BaseLinkInfo | None = sr["base_link_info"]
+        if sr["base_link_applied"] and link_info and link_info.note:
+            base_link_notes.append(link_info.note)
+        contrib_pct = _round((sr["weight"] / 100.0) * sr["variation_percent"], 4)
+        comp_details.append(
+            {
+                "series_id": sr["series_id"],
+                "tol_code": sr.get("tol_code"),
+                "weight": sr["weight"],
+                "sal_amount_net": sr.get("sal_amount_net"),
+                "base_value": 100.0,
+                "raw_base_value": sr["raw_base_value"],
+                "comparison_value": sr["mean_normalized_value"],
+                "raw_comparison_value": sr["raw_end_value"],
+                "homogenized_comparison_value": None,
+                "base_link_applied": sr["base_link_applied"],
+                "base_link_coefficient": link_info.coefficient if link_info else None,
+                "base_link_note": link_info.note if link_info else None,
+                "variation_percent": sr["variation_percent"],
+                "revision_coefficient": sr["revision_coefficient"],
+                "contribution_percent": contrib_pct,
+                "used_base_period": sr["used_base_period"],
+                "used_comparison_period": sr["used_end_period"],
+                "base_exact": True,
+                "comparison_exact": True,
+                "missing_base_months": [],
+                "missing_comparison_months": [],
+            }
+        )
+        comp_pluri_rows.append(
+            {
+                "series_id": sr["series_id"],
+                "tol_code": sr.get("tol_code"),
+                "weight": sr["weight"],
+                "sal_amount_net": sr.get("sal_amount_net"),
+                "raw_base_value": sr["raw_base_value"],
+                "raw_comparison_value": sr["raw_end_value"],
+                "normalized_base_value": 100.0,
+                "mean_normalized_value": sr["mean_normalized_value"],
+                "variation_percent": sr["variation_percent"],
+                "periods_count": sr["periods_count"],
+                "expected_periods_count": sr["expected_periods_count"],
+                "missing_periods": sr["missing_periods"],
+                "monthly_points": sr["monthly_points"],
+            }
+        )
+
+    base_link_applied = len(base_link_notes) > 0
+    base_link_details: Any = None
+    if base_link_applied:
+        base_link_details = (
+            series_results[0]["base_link_info"].to_dict()
+            if len(series_results) == 1 and series_results[0]["base_link_info"] is not None
+            else base_link_notes
+        )
+
+    months_n = (
+        len(synthetic_monthly_points)
+        if synthetic_monthly_points
+        else series_results[0]["periods_count"]
+    )
+    if synthetic_monthly_points:
+        terms_str = " + ".join(
+            _fmt_num(pt["normalized_value"], 4) for pt in synthetic_monthly_points
+        )
+        calc_is_str = (
+            f"IS({p_start_lbl}) = {_fmt_num(is_px, 4)}"
+            if sal_type == "monthly"
+            else (
+                f"Media({p_start_lbl}..{p_end_lbl}) = "
+                f"({terms_str}) / {months_n} = {_fmt_num(is_px, 4)}"
+            )
+        )
+    else:
+        calc_is_str = " + ".join(
+            f"({_fmt_num(c['weight'] / 100, 2)})×{_fmt_num(c['mean_normalized_value'], 4)}"
+            for c in comp_pluri_rows
+        ) + f" = {_fmt_num(is_px, 4)}"
+
+    return {
+        "index_px": is_px,
+        "index_px_exact": is_px_exact,
+        "raw_coeff": raw_coeff,
+        "coeff": coeff,
+        "coeff_dec": coeff_dec,
+        "variation_percent": variation_percent,
+        "synthetic_monthly_points": synthetic_monthly_points,
+        "comp_details": comp_details,
+        "comp_pluri_rows": comp_pluri_rows,
+        "base_link_applied": base_link_applied,
+        "base_link_details": base_link_details,
+        "months_n": months_n,
+        "calc_is_str": calc_is_str,
+    }
+
+
+def calculate_works_sal_revision(
+    db: Session,
+    amount: float,
+    award_base_period: date,
+    sal_period_start: date,
+    sal_period_end: date,
+    indices_config: dict[str, Any],
+    works_pre_tol: bool = False,
+    reference_date: date | None = None,
+    threshold_override: float | None = None,
+    recognition_override: float | None = None,
+    strict_mode: bool = True,
+    sal_label: str | None = None,
+) -> dict[str, Any]:
+    """Calcola la revisione prezzi per una singola SAL lavori (TOL o Pre-TOL).
+
+    Implementa Allegato II.2-bis Tabella B:
+    - Valore base di ogni indice TOL/Pre-TOL al mese di aggiudicazione (mo) posto = 100.
+    - SAL mensile (period_start == period_end, punto 6.a): valore puntuale normalizzato del mese.
+    - SAL plurimensile (period_end > period_start, punto 6.b): media dei valori normalizzati
+      a base 100 sui soli mesi di maturazione [sal_period_start, sal_period_end].
+    - Arrotondamento coefficiente ((ISpx - ISmo)/ISmo) alla 4ª cifra decimale (punto 4).
+    - Soglia ±3% (o regime Pre-TOL) e riconoscimento 90% (o regime Pre-TOL) sull'eccedenza.
+    """
+    validated = _validate_works_sal_period_and_amount(
+        award_base_period, sal_period_start, sal_period_end, amount
+    )
+    if isinstance(validated, dict):
+        return validated
+    norm_award, norm_start, norm_end = validated
+
+    sal_type = "monthly" if norm_start == norm_end else "plurimensile"
+    averaging_mode = "works_sal_monthly" if sal_type == "monthly" else "works_sal_plurimensile"
+
+    effective_ref_date = reference_date if reference_date is not None else norm_award
+    params = resolve_works_normative_params(
+        works_pre_tol=works_pre_tol,
+        reference_date=effective_ref_date,
+        threshold_override=threshold_override,
+        recognition_override=recognition_override,
+    )
+    threshold_percent = float(params["threshold_percent"])
+    recognition_percent = float(params["recognition_rate_percent"])
+
+    index_type = indices_config.get("type", "single")
+    if index_type == "single":
+        sid = str(indices_config.get("single_series_id") or "")
+        if not sid:
+            return {"error": "Serie indice mancante nella configurazione", "missing_data": False}
+        components: dict[str, float] = {sid: 100.0}
+    else:
+        raw_comps = indices_config.get("components") or {}
+        components = {str(k): float(v) for k, v in raw_comps.items()}
+        total_weight = sum(components.values())
+        if not components or abs(total_weight - 100.0) > 0.01:
+            return {
+                "error": f"I pesi devono sommarsi a 100% (attuale: {total_weight}%)",
+                "missing_data": False,
+            }
+
+    series_map, fetch_err = _fetch_works_sal_series_map(
+        db=db,
+        series_ids=list(components.keys()),
+        norm_award=norm_award,
+        norm_start=norm_start,
+        norm_end=norm_end,
+        strict_mode=strict_mode,
+    )
+    if fetch_err is not None:
+        return fetch_err
+
+    p_start_lbl = norm_start.strftime("%Y-%m")
+    p_end_lbl = norm_end.strftime("%Y-%m")
+    weighted_items = [{"series_id": sid, "weight": wt} for sid, wt in components.items()]
+    agg = _aggregate_weighted_sal_index(
+        series_map, weighted_items, sal_type, p_start_lbl, p_end_lbl
+    )
+
+    is_px = agg["index_px"]
+    raw_coeff = agg["raw_coeff"]
+    coeff = agg["coeff"]
+    coeff_dec = agg["coeff_dec"]
+    variation_percent = agg["variation_percent"]
+    synthetic_monthly_points = agg["synthetic_monthly_points"]
+    comp_details = agg["comp_details"]
+    comp_pluri_rows = agg["comp_pluri_rows"]
+    base_link_applied = agg["base_link_applied"]
+    base_link_details = agg["base_link_details"]
+    months_n = agg["months_n"]
+    calc_is_str = agg["calc_is_str"]
+
+    threshold_ratio = Decimal(str(threshold_percent)) / Decimal("100")
+    recognition_ratio = Decimal(str(recognition_percent)) / Decimal("100")
+    is_threshold_exceeded = abs(coeff_dec) > threshold_ratio
+
+    steps: list[dict[str, Any]] = [
+        {
+            "step": 0,
+            "description": "Parametri normativi applicabili",
+            "details": {
+                "tipo_contratto": "works",
+                "regime": params["regime"],
+                "art60_applicabile": params["art60_applicable"],
+                "soglia_attivazione": f"{_fmt_num(threshold_percent)}%",
+                "coefficiente_riconoscimento": f"{_fmt_num(recognition_percent)}%",
+                "riferimento": params["reference"],
+            },
+            "result": (
+                f"Soglia {_fmt_num(threshold_percent)}%, "
+                f"Coefficiente {_fmt_num(recognition_percent)}%"
+            ),
+        }
+    ]
+
+    sal_desc = (
+        "Normalizzazione a base 100 nel mese della SAL (Tabella B, punto 6.a)"
+        if sal_type == "monthly"
+        else "Normalizzazione a base 100 e media periodo SAL (Tabella B, punto 6.b)"
+    )
+    sal_formula = (
+        "Ĩ_i = (I_i,SAL / I_i,mo) × 100; IS_px = Σ(p_i/100)·Ĩ_i"
+        if sal_type == "monthly"
+        else "Ĩ_i,t = (I_i,t / I_i,mo) × 100; IS_t = Σ(p_i/100)·Ĩ_i,t; IS_px = media(IS_t)"
+    )
+
+    steps.append(
+        {
+            "step": 1,
+            "description": sal_desc,
+            "formula": sal_formula,
+            "calculation": calc_is_str,
+            "details": {
+                "modalita": (
+                    "SAL mensile (base 100 al mese di aggiudicazione)"
+                    if sal_type == "monthly"
+                    else f"SAL plurimensile ({months_n} mesi, media su base 100)"
+                ),
+                "formula": sal_formula,
+                "periodo_base": norm_award.isoformat(),
+                "valore_base": 100.0,
+                "periodo_sal_inizio": norm_start.isoformat(),
+                "periodo_sal_fine": norm_end.isoformat(),
+                "periodi_inclusi_media": months_n,
+                "valore_confronto": is_px,
+                "componenti": components,
+                "component_details": comp_details,
+                "calculation": calc_is_str,
+            },
+            "result": (
+                f"IS_mo = 100,00 · IS_px ({p_start_lbl}"
+                + (f"→{p_end_lbl}" if sal_type == "plurimensile" else "")
+                + f") = {_fmt_num(is_px, 4)}"
+            ),
+        }
+    )
+
+    steps.append(
+        {
+            "step": 2,
+            "description": "Calcolo coefficiente di revisione (Tabella B, punto 4)",
+            "formula": "((IS_px − IS_mo) / IS_mo) arrotondato alla 4ª cifra decimale (half-up)",
+            "calculation": (
+                f"(({_fmt_num(is_px, 4)} − 100) / 100) = {_fmt_num(raw_coeff, 6)} "
+                f"→ {_fmt_num(coeff, 4)} ({_fmt_num(variation_percent, 2)}%)"
+            ),
+            "result": f"Coeff. {_fmt_num(coeff, 4)} ({_fmt_num(variation_percent, 2)}%)",
+        }
+    )
+
+    steps.append(
+        {
+            "step": 3,
+            "description": "Verifica soglia di attivazione",
+            "formula": "|Coeff.| > Soglia",
+            "calculation": (
+                f"|{_fmt_num(coeff, 4)}| > {_fmt_num(float(threshold_ratio), 4)} "
+                f"({_fmt_num(threshold_percent)}%)"
+            ),
+            "result": "SOGLIA SUPERATA" if is_threshold_exceeded else "SOGLIA NON SUPERATA",
+        }
+    )
+
+    period_evidence = _periods_evidence(
+        db, list(components.keys()), norm_award, norm_end
+    )
+
+    sal_detail = {
+        "calculation_method": "tabella_b",
+        "sal_label": sal_label,
+        "sal_type": sal_type,
+        "award_base_period": norm_award.isoformat(),
+        "sal_period_start": norm_start.isoformat(),
+        "sal_period_end": norm_end.isoformat(),
+        "months_count": months_n,
+        "normalized_base_value": 100.0,
+        "mean_normalized_value": is_px,
+        "raw_coefficient": _round(raw_coeff, 6),
+        "revision_coefficient": coeff,
+        "synthetic_monthly_points": synthetic_monthly_points,
+        "components": comp_pluri_rows,
+    }
+
+    if not is_threshold_exceeded:
+        return {
+            "contract_type": "works",
+            "calculation_method": "tabella_b",
+            "indices_config": indices_config,
+            "base_value": 100.0,
+            "comparison_value": is_px,
+            "homogenized_comparison_value": None,
+            "base_link_applied": base_link_applied,
+            "base_link_details": base_link_details,
+            "revision_coefficient": coeff,
+            "raw_coefficient": _round(raw_coeff, 6),
+            "variation_percent": variation_percent,
+            "weighted_component_variations": comp_details,
+            "averaging_mode": averaging_mode,
+            "sal_detail": sal_detail,
+            "plurimensile_detail": {
+                "averaging_mode": averaging_mode,
+                "normalized_base_value": 100.0,
+                "mean_normalized_value": is_px,
+                "components": comp_pluri_rows,
+            },
+            "period_evidence": period_evidence,
+            "threshold_percent": threshold_percent,
+            "threshold_exceeded": False,
+            "excess_percent": 0.0,
+            "recognition_percent": recognition_percent,
+            "normative_regime": params["regime"],
+            "normative_reference": params["reference"],
+            "art60_applicable": params["art60_applicable"],
+            "revision_amount": 0.0,
+            "formula_detail": "\n".join(
+                f"Passo {s['step']}: {s['description']} — {s['result']}" for s in steps
+            ),
+            "steps": steps,
+            "is_applicable": False,
+            "summary": (
+                f"Nessuna revisione: coeff. {_fmt_num(coeff, 4)} "
+                f"({_fmt_num(variation_percent, 2)}%) entro soglia {_fmt_num(threshold_percent)}%"
+            ),
+        }
+
+    excess_dec = (
+        coeff_dec - threshold_ratio if coeff_dec > 0 else coeff_dec + threshold_ratio
+    )
+    excess_ratio = float(excess_dec)
+    excess_percent = float((excess_dec * Decimal("100")).quantize(Decimal("0.01")))
+    rev_dec = (Decimal(str(amount)) * recognition_ratio * excess_dec).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    revision_amount = float(rev_dec)
+
+    steps.append(
+        {
+            "step": 4,
+            "description": "Calcolo quota eccedente la soglia",
+            "formula": "Coeff. − Soglia (se positivo) o Coeff. + Soglia (se negativo)",
+            "calculation": (
+                f"{_fmt_num(coeff, 4)} {'−' if coeff_dec > 0 else '+'} "
+                f"{_fmt_num(float(threshold_ratio), 4)} = {_fmt_num(excess_ratio, 4)} "
+                f"({_fmt_num(excess_percent, 2)}%)"
+            ),
+            "result": f"Eccedenza: {_fmt_num(excess_percent, 2)}%",
+        }
+    )
+    steps.append(
+        {
+            "step": 5,
+            "description": "Determinazione SAL revisionale (SAL_rpx)",
+            "formula": "SAL_rpx = SAL_cpx × coeff_riconoscimento × eccedenza",
+            "calculation": (
+                f"{format_it_currency(amount)} × {_fmt_num(float(recognition_ratio), 2)} "
+                f"× {_fmt_num(excess_ratio, 4)}"
+            ),
+            "result": format_it_currency(revision_amount),
+        }
+    )
+
+    revision_type = (
+        "aumento" if revision_amount > 0 else "diminuzione" if revision_amount < 0 else "nulla"
+    )
+
+    return {
+        "contract_type": "works",
+        "calculation_method": "tabella_b",
+        "indices_config": indices_config,
+        "base_value": 100.0,
+        "comparison_value": is_px,
+        "homogenized_comparison_value": None,
+        "base_link_applied": base_link_applied,
+        "base_link_details": base_link_details,
+        "revision_coefficient": coeff,
+        "raw_coefficient": _round(raw_coeff, 6),
+        "variation_percent": variation_percent,
+        "weighted_component_variations": comp_details,
+        "averaging_mode": averaging_mode,
+        "sal_detail": sal_detail,
+        "plurimensile_detail": {
+            "averaging_mode": averaging_mode,
+            "normalized_base_value": 100.0,
+            "mean_normalized_value": is_px,
+            "components": comp_pluri_rows,
+        },
+        "period_evidence": period_evidence,
+        "threshold_percent": threshold_percent,
+        "threshold_exceeded": True,
+        "excess_percent": excess_percent,
+        "recognition_percent": recognition_percent,
+        "normative_regime": params["regime"],
+        "normative_reference": params["reference"],
+        "art60_applicable": params["art60_applicable"],
+        "revision_amount": revision_amount,
+        "revision_amount_abs": abs(revision_amount),
+        "revision_type": revision_type,
+        "formula_detail": "\n".join(
+            f"Passo {s['step']}: {s['description']} — {s['result']}" for s in steps
+        ),
+        "steps": steps,
+        "is_applicable": True,
+        "summary": (
+            f"Revisione prezzi in {revision_type}: {format_it_currency(abs(revision_amount))} "
+            f"(coeff. {_fmt_num(coeff, 4)} / {_fmt_num(variation_percent, 2)}%, "
+            f"eccedenza {_fmt_num(excess_percent, 2)}%, "
+            f"coeff. ric. {_fmt_num(recognition_percent)}%)"
+        ),
+    }
+
+
+def calculate_works_sal_tabella_c_revision(
+    db: Session,
+    amount: float,
+    award_base_period: date,
+    sal_period_start: date,
+    sal_period_end: date,
+    project_components: list[dict[str, Any]],
+    sal_components: list[dict[str, Any]],
+    works_pre_tol: bool = False,
+    reference_date: date | None = None,
+    threshold_override: float | None = None,
+    recognition_override: float | None = None,
+    strict_mode: bool = True,
+    sal_label: str | None = None,
+    tabella_c_motivation: str | None = None,
+) -> dict[str, Any]:
+    """Calcola la revisione prezzi per una singola SAL lavori con metodologia Tabella C.
+
+    Implementa Allegato II.2-bis, Art. 4 c. 3 lett. b), Art. 5 c. 5 e Tabella C:
+    - Indice sintetico di progetto IS (tutte le TOL di progetto, incluse <= 4%) ai fini
+      esclusivi della verifica dell'attivazione (±3%).
+    - Indice sintetico specifico del SAL ISSAL sulle sole TOL rendicontate nel SAL
+      (al netto dei costi della sicurezza, ai prezzi a base di gara).
+    - Doppia condizione (lett. f): attivazione concorde di progetto (>= +3% o <= -3%) e
+      SAL (>= +3% o <= -3%); in tal caso liquidazione sul SAL_cpx comprensivo di sicurezza.
+    """
+    if works_pre_tol:
+        return {
+            "error": (
+                "La metodologia alternativa Tabella C si applica solo agli appalti con indici TOL "
+                "(Art. 5, c. 5 Allegato II.2-bis)."
+            ),
+            "missing_data": False,
+        }
+
+    validated = _validate_works_sal_period_and_amount(
+        award_base_period, sal_period_start, sal_period_end, amount
+    )
+    if isinstance(validated, dict):
+        return validated
+    norm_award, norm_start, norm_end = validated
+
+    if not project_components:
+        return {"error": "Nessuna TOL di progetto configurata.", "missing_data": False}
+    proj_wt = sum(float(c.get("weight") or 0.0) for c in project_components)
+    if abs(proj_wt - 100.0) > 0.05:
+        return {
+            "error": f"I pesi delle TOL di progetto devono sommarsi a 100% (attuale: {proj_wt}%).",
+            "missing_data": False,
+        }
+
+    active_sal = [c for c in sal_components if float(c.get("weight") or 0.0) > 0.0]
+    if not active_sal:
+        return {
+            "error": (
+                "In metodologia Tabella C è necessario indicare almeno una TOL rendicontata "
+                "nel SAL (al netto dei costi della sicurezza)."
+            ),
+            "missing_data": False,
+        }
+    sal_wt = sum(float(c.get("weight") or 0.0) for c in active_sal)
+    if abs(sal_wt - 100.0) > 0.05:
+        return {
+            "error": (
+                "I pesi delle TOL rendicontate nel SAL devono sommarsi a 100% "
+                f"(attuale: {sal_wt}%)."
+            ),
+            "missing_data": False,
+        }
+
+    sal_type = "monthly" if norm_start == norm_end else "plurimensile"
+    averaging_mode = "works_sal_monthly" if sal_type == "monthly" else "works_sal_plurimensile"
+    effective_ref_date = reference_date if reference_date is not None else norm_award
+    params = resolve_works_normative_params(
+        works_pre_tol=False,
+        reference_date=effective_ref_date,
+        threshold_override=threshold_override,
+        recognition_override=recognition_override,
+    )
+    threshold_percent = float(params["threshold_percent"])
+    recognition_percent = float(params["recognition_rate_percent"])
+
+    all_sids = [str(c["series_id"]) for c in project_components] + [
+        str(c["series_id"]) for c in active_sal
+    ]
+    series_map, fetch_err = _fetch_works_sal_series_map(
+        db=db,
+        series_ids=all_sids,
+        norm_award=norm_award,
+        norm_start=norm_start,
+        norm_end=norm_end,
+        strict_mode=strict_mode,
+    )
+    if fetch_err is not None:
+        return fetch_err
+
+    p_start_lbl = norm_start.strftime("%Y-%m")
+    p_end_lbl = norm_end.strftime("%Y-%m")
+    proj_agg = _aggregate_weighted_sal_index(
+        series_map, project_components, sal_type, p_start_lbl, p_end_lbl
+    )
+    sal_agg = _aggregate_weighted_sal_index(
+        series_map, active_sal, sal_type, p_start_lbl, p_end_lbl
+    )
+
+    threshold_ratio = Decimal(str(threshold_percent)) / Decimal("100")
+    recognition_ratio = Decimal(str(recognition_percent)) / Decimal("100")
+    proj_coeff_dec = proj_agg["coeff_dec"]
+    sal_coeff_dec = sal_agg["coeff_dec"]
+
+    proj_up = proj_coeff_dec >= threshold_ratio
+    proj_down = proj_coeff_dec <= -threshold_ratio
+    sal_up = (sal_coeff_dec - threshold_ratio) >= Decimal("0")
+    sal_down = (sal_coeff_dec + threshold_ratio) <= Decimal("0")
+    project_threshold_exceeded = bool(proj_up or proj_down)
+
+    if proj_up and sal_up:
+        activation_status = "activated_increase"
+        is_activated = True
+        excess_dec = sal_coeff_dec - threshold_ratio
+        rev_dec = (Decimal(str(amount)) * recognition_ratio * excess_dec).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        revision_amount = float(rev_dec)
+        revision_type = "aumento" if revision_amount > 0 else "nulla"
+    elif proj_down and sal_down:
+        activation_status = "activated_decrease"
+        is_activated = True
+        excess_dec = sal_coeff_dec + threshold_ratio
+        rev_dec = (Decimal(str(amount)) * recognition_ratio * excess_dec).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        revision_amount = float(rev_dec)
+        revision_type = "diminuzione" if revision_amount < 0 else "nulla"
+    else:
+        is_activated = False
+        excess_dec = Decimal("0")
+        revision_amount = 0.0
+        revision_type = None
+        if not project_threshold_exceeded:
+            activation_status = "project_not_exceeded"
+        elif (proj_up and sal_down) or (proj_down and sal_up):
+            activation_status = "sign_mismatch"
+        else:
+            activation_status = "sal_not_exceeded"
+
+    excess_ratio = float(excess_dec)
+    excess_percent = float((excess_dec * Decimal("100")).quantize(Decimal("0.01")))
+
+    proj_is_px = proj_agg["index_px"]
+    sal_is_px = sal_agg["index_px"]
+    proj_coeff = proj_agg["coeff"]
+    sal_coeff = sal_agg["coeff"]
+    proj_var = proj_agg["variation_percent"]
+    sal_var = sal_agg["variation_percent"]
+
+    if activation_status == "activated_increase":
+        act_label = "CLAU. ATTIVA IN AUMENTO (progetto >= +3% e ISSAL >= +3%)"
+    elif activation_status == "activated_decrease":
+        act_label = "CLAU. ATTIVA IN DIMINUZIONE (progetto <= -3% e ISSAL <= -3%)"
+    elif activation_status == "project_not_exceeded":
+        act_label = "NON ATTIVA (indice sintetico di progetto entro ±3%)"
+    elif activation_status == "sign_mismatch":
+        act_label = "NON ATTIVA (segni discordi tra indice di progetto e ISSAL)"
+    else:
+        act_label = "NON ATTIVA (indice specifico del SAL entro ±3%)"
+
+    proj_comp_map = {
+        c.get("tol_code") or c["series_id"]: c["weight"] for c in project_components
+    }
+    sal_comp_map = {
+        c.get("tol_code") or c["series_id"]: c["weight"] for c in active_sal
+    }
+
+    steps: list[dict[str, Any]] = [
+        {
+            "step": 0,
+            "description": "Parametri normativi e metodologia Tabella C (Art. 5, c. 5)",
+            "details": {
+                "tipo_contratto": "works",
+                "metodologia": "Tabella C — Indice sintetico specifico per singolo SAL",
+                "regime": params["regime"],
+                "art60_applicabile": params["art60_applicable"],
+                "soglia_attivazione": f"{_fmt_num(threshold_percent)}%",
+                "coefficiente_riconoscimento": f"{_fmt_num(recognition_percent)}%",
+                "motivazione_determina": tabella_c_motivation or "—",
+                "riferimento": f"{params['reference']}, Art. 5 c. 5 & Tabella C",
+            },
+            "result": (
+                f"Tabella C · Soglia ±{_fmt_num(threshold_percent)}% · "
+                f"Riconoscimento {_fmt_num(recognition_percent)}%"
+            ),
+        },
+        {
+            "step": 1,
+            "description": "Indice sintetico di progetto IS (tutte le TOL, incluse <= 4%)",
+            "formula": "IS_px = Σ(p_i/100)·Ĩ_i; Coeff_prog = (IS_px − IS_mo) / IS_mo",
+            "calculation": proj_agg["calc_is_str"],
+            "details": {
+                "periodo_base": norm_award.isoformat(),
+                "valore_base": 100.0,
+                "valore_confronto": proj_is_px,
+                "componenti": proj_comp_map,
+                "component_details": proj_agg["comp_details"],
+            },
+            "result": (
+                f"IS_px = {_fmt_num(proj_is_px, 4)} · "
+                f"Coeff. {_fmt_num(proj_coeff, 4)} ({_fmt_num(proj_var, 2)}%)"
+            ),
+        },
+        {
+            "step": 2,
+            "description": "Indice specifico del SAL ISSAL (sole TOL rendicontate netto sicurezza)",
+            "formula": "ISSAL_px = Σ(q_k/100)·Ĩ_k; Coeff_SAL = (ISSAL_px − ISSAL_mo) / ISSAL_mo",
+            "calculation": sal_agg["calc_is_str"],
+            "details": {
+                "modalita": (
+                    "SAL mensile su Base 100"
+                    if sal_type == "monthly"
+                    else f"SAL plurimensile ({sal_agg['months_n']} mesi, media su Base 100)"
+                ),
+                "periodo_base": norm_award.isoformat(),
+                "valore_base": 100.0,
+                "periodo_sal_inizio": norm_start.isoformat(),
+                "periodo_sal_fine": norm_end.isoformat(),
+                "periodi_inclusi_media": sal_agg["months_n"],
+                "valore_confronto": sal_is_px,
+                "componenti": sal_comp_map,
+                "component_details": sal_agg["comp_details"],
+                "calculation": sal_agg["calc_is_str"],
+            },
+            "result": (
+                f"ISSAL_px = {_fmt_num(sal_is_px, 4)} · "
+                f"Coeff. {_fmt_num(sal_coeff, 4)} ({_fmt_num(sal_var, 2)}%)"
+            ),
+        },
+        {
+            "step": 3,
+            "description": "Verifica doppia condizione di attivazione (Tabella C, punto 1 lett. f)",
+            "formula": (
+                "(Coeff_prog >= 0,03 ∧ Coeff_SAL >= 0,03) ∨ "
+                "(Coeff_prog <= -0,03 ∧ Coeff_SAL <= -0,03)"
+            ),
+            "calculation": (
+                f"Progetto = {_fmt_num(proj_coeff, 4)} ({_fmt_num(proj_var, 2)}%) · "
+                f"SAL = {_fmt_num(sal_coeff, 4)} ({_fmt_num(sal_var, 2)}%)"
+            ),
+            "result": act_label,
+        },
+    ]
+
+    if is_activated:
+        steps.append(
+            {
+                "step": 4,
+                "description": "Calcolo quota eccedente su indice specifico SAL",
+                "formula": "Coeff_SAL − 0,03 (aumento) o Coeff_SAL + 0,03 (diminuzione)",
+                "calculation": (
+                    f"{_fmt_num(sal_coeff, 4)} {'−' if sal_coeff_dec > 0 else '+'} "
+                    f"{_fmt_num(float(threshold_ratio), 4)} = {_fmt_num(excess_ratio, 4)} "
+                    f"({_fmt_num(excess_percent, 2)}%)"
+                ),
+                "result": f"Eccedenza SAL: {_fmt_num(excess_percent, 2)}%",
+            }
+        )
+        steps.append(
+            {
+                "step": 5,
+                "description": "Determinazione SAL revisionale comprensivo sicurezza (SAL_rpx)",
+                "formula": "SAL_rpx = SAL_cpx × 0,90 × eccedenza_SAL",
+                "calculation": (
+                    f"{format_it_currency(amount)} × {_fmt_num(float(recognition_ratio), 2)} "
+                    f"× {_fmt_num(excess_ratio, 4)}"
+                ),
+                "result": format_it_currency(revision_amount),
+            }
+        )
+
+    period_evidence = _periods_evidence(db, list(dict.fromkeys(all_sids)), norm_award, norm_end)
+    base_link_applied = bool(proj_agg["base_link_applied"] or sal_agg["base_link_applied"])
+    base_link_details = sal_agg["base_link_details"] or proj_agg["base_link_details"]
+
+    sal_detail = {
+        "calculation_method": "tabella_c",
+        "tabella_c_motivation": tabella_c_motivation,
+        "sal_label": sal_label,
+        "sal_type": sal_type,
+        "award_base_period": norm_award.isoformat(),
+        "sal_period_start": norm_start.isoformat(),
+        "sal_period_end": norm_end.isoformat(),
+        "months_count": sal_agg["months_n"],
+        "normalized_base_value": 100.0,
+        "mean_normalized_value": sal_is_px,
+        "raw_coefficient": _round(sal_agg["raw_coeff"], 6),
+        "revision_coefficient": sal_coeff,
+        "project_mean_normalized_value": proj_is_px,
+        "project_raw_coefficient": _round(proj_agg["raw_coeff"], 6),
+        "project_revision_coefficient": proj_coeff,
+        "project_variation_percent": proj_var,
+        "project_threshold_exceeded": project_threshold_exceeded,
+        "activation_status": activation_status,
+        "synthetic_monthly_points": sal_agg["synthetic_monthly_points"],
+        "project_synthetic_monthly_points": proj_agg["synthetic_monthly_points"],
+        "components": sal_agg["comp_pluri_rows"],
+        "project_components": proj_agg["comp_pluri_rows"],
+    }
+
+    summary_text = (
+        (
+            f"Revisione Tabella C in {revision_type}: {format_it_currency(abs(revision_amount))} "
+            f"(IS prog. {_fmt_num(proj_var, 2)}%, ISSAL {_fmt_num(sal_var, 2)}%, "
+            f"eccedenza {_fmt_num(excess_percent, 2)}%)"
+        )
+        if is_activated
+        else (
+            f"Nessuna revisione (Tabella C · {act_label}): "
+            f"IS prog. {_fmt_num(proj_var, 2)}%, ISSAL {_fmt_num(sal_var, 2)}%"
+        )
+    )
+
+    indices_cfg_out = {
+        "type": "composite" if len(active_sal) > 1 else "single",
+        "method": "weighted_values",
+        "components": {str(c["series_id"]): float(c["weight"]) for c in active_sal},
+    }
+    if len(active_sal) == 1:
+        indices_cfg_out["single_series_id"] = str(active_sal[0]["series_id"])
+
+    return {
+        "contract_type": "works",
+        "calculation_method": "tabella_c",
+        "tabella_c_motivation": tabella_c_motivation,
+        "indices_config": indices_cfg_out,
+        "base_value": 100.0,
+        "comparison_value": sal_is_px,
+        "homogenized_comparison_value": None,
+        "base_link_applied": base_link_applied,
+        "base_link_details": base_link_details,
+        "revision_coefficient": sal_coeff,
+        "raw_coefficient": _round(sal_agg["raw_coeff"], 6),
+        "variation_percent": sal_var,
+        "project_base_value": 100.0,
+        "project_comparison_value": proj_is_px,
+        "project_revision_coefficient": proj_coeff,
+        "project_variation_percent": proj_var,
+        "project_threshold_exceeded": project_threshold_exceeded,
+        "activation_status": activation_status,
+        "project_components": proj_agg["comp_details"],
+        "weighted_component_variations": sal_agg["comp_details"],
+        "averaging_mode": averaging_mode,
+        "sal_detail": sal_detail,
+        "plurimensile_detail": {
+            "averaging_mode": averaging_mode,
+            "normalized_base_value": 100.0,
+            "mean_normalized_value": sal_is_px,
+            "components": sal_agg["comp_pluri_rows"],
+        },
+        "period_evidence": period_evidence,
+        "threshold_percent": threshold_percent,
+        "threshold_exceeded": is_activated,
+        "excess_percent": excess_percent,
+        "recognition_percent": recognition_percent,
+        "normative_regime": params["regime"],
+        "normative_reference": f"{params['reference']}, Art. 5 c. 5 & Tabella C",
+        "art60_applicable": params["art60_applicable"],
+        "revision_amount": revision_amount,
+        "revision_amount_abs": abs(revision_amount) if is_activated else 0.0,
+        "revision_type": revision_type,
+        "formula_detail": "\n".join(
+            f"Passo {s['step']}: {s['description']} — {s['result']}" for s in steps
+        ),
+        "steps": steps,
+        "is_applicable": is_activated,
+        "summary": summary_text,
+    }
+
+
 def calculate_period_coverage(
     db: Session,
     components: dict[str, float],
     base_period: date,
-    comparison_period: date,
+    comparison_period: date | None = None,
+    sal_period_start: date | None = None,
+    sal_period_end: date | None = None,
 ) -> list[dict]:
     """Copertura dei periodi richiesti per ciascuna serie componente.
 
     Riporta, per ogni serie, l'osservazione che il calcolo utilizzerebbe
     (periodo usato, valore ed esattezza rispetto al periodo richiesto).
-    ``satisfied`` = entrambi i periodi coperti con osservazione esatta.
-    ``missing`` = nessuna osservazione definitiva disponibile (il calcolo
-    fallirebbe per questa serie). Frequency-aware: normalizza i periodi
-    richiesti alla frequenza della serie (quarterly→quarter-start).
+    Se ``sal_period_start`` (e opzionalmente ``sal_period_end``) è valorizzato,
+    verifica inoltre l'intera finestra di maturazione della SAL (strict definitive).
     """
+    eff_comp_period = comparison_period or sal_period_end or sal_period_start or base_period
+    eff_sal_start = sal_period_start
+    eff_sal_end = sal_period_end or sal_period_start
     freq_by_id = _freq_batch(db, list(components.keys()))
     coverage = []
     for series_id, weight in components.items():
@@ -624,8 +1753,23 @@ def calculate_period_coverage(
             db, series_id, base_period, freq
         )
         comp_value, used_comp, comp_exact = _get_index_observation(
-            db, series_id, comparison_period, freq
+            db, series_id, eff_comp_period, freq
         )
+        sal_window = None
+        if eff_sal_start is not None and eff_sal_end is not None:
+            expected_sal = _expected_periods_in_range(eff_sal_start, eff_sal_end, freq)
+            missing_sal = get_missing_strict_periods_in_range(
+                db, series_id, eff_sal_start, eff_sal_end, freq
+            )
+            sal_window = {
+                "requested_start": eff_sal_start.isoformat(),
+                "requested_end": eff_sal_end.isoformat(),
+                "expected_count": len(expected_sal),
+                "present_count": max(0, len(expected_sal) - len(missing_sal)),
+                "missing_periods": [_format_period_label(p, freq) for p in missing_sal],
+                "satisfied": len(missing_sal) == 0,
+            }
+        satisfied = bool(base_exact and (sal_window["satisfied"] if sal_window else comp_exact))
         coverage.append(
             {
                 "series_id": series_id,
@@ -642,17 +1786,18 @@ def calculate_period_coverage(
                     ),
                 },
                 "comparison": {
-                    "requested": comparison_period.isoformat(),
+                    "requested": eff_comp_period.isoformat(),
                     "used": used_comp.isoformat() if used_comp else None,
                     "value": comp_value,
                     "exact": comp_exact,
                     "missing_months": (
-                        _missing_months(used_comp, comparison_period, freq)
+                        _missing_months(used_comp, eff_comp_period, freq)
                         if used_comp and not comp_exact
                         else []
                     ),
                 },
-                "satisfied": bool(base_exact and comp_exact),
+                "sal_window": sal_window,
+                "satisfied": satisfied,
                 "missing": base_value is None or comp_value is None,
             }
         )
@@ -1499,15 +2644,17 @@ def calculate_multi_component_revision(
     threshold_override: float | None = None,
     recognition_override: float | None = None,
     averaging_mode: Literal["point", "plurimensile_mean"] = "point",
+    apply_only_exceeding_components: bool = False,
 ) -> dict[str, Any]:
-    """
-    Calcolo revisione per contratti multi-componente (Art. 13 - Appalti multi-oggetto)
+    """Calcolo revisione per contratti multi-componente (Art. 13 - Appalti multi-oggetto).
 
-    Applicabile a:
-    - Contratti con prestazioni di natura diversa (CPV diversi)
-    - Ogni componente può avere indici diversi
-
-    La clausola si attiva solo se la variazione complessiva supera la soglia applicabile
+    Attua l'Articolo 13, comma 1, lettere c), d) ed e) dell'Allegato II.2-bis:
+    - Calcola la variazione degli indici per ciascuna prestazione/CPV.
+    - Determina la variazione complessiva come media ponderata delle variazioni
+      degli indici rispetto ai pesi economici delle componenti (lett. c).
+    - Attiva la clausola solo se la variazione complessiva supera la soglia (±5%) (lett. d).
+    - Liquida la somma sull'eccedenza complessiva oppure, se ``apply_only_exceeding_components``
+      è True (lett. e, ultimo periodo), solo sulle prestazioni con variazione individuale > soglia.
     """
     effective_ref_date = reference_date if reference_date is not None else base_period
     params = resolve_normative_params(
@@ -1517,17 +2664,18 @@ def calculate_multi_component_revision(
         threshold_override=threshold_override,
         recognition_override=recognition_override,
     )
-    threshold = params["threshold_percent"]
+    threshold = float(params["threshold_percent"])
+    coefficient = float(params["recognition_rate_percent"])
 
     component_results = []
     total_amount = 0.0
-    weighted_revision = 0.0
 
     for i, comp in enumerate(components):
+        comp_amount = float(comp["amount"])
         result = calculate_price_revision(
             db=db,
             contract_type=contract_type,
-            amount=comp["amount"],
+            amount=comp_amount,
             base_period=base_period,
             comparison_period=comparison_period,
             indices_config=comp["indices_config"],
@@ -1550,36 +2698,182 @@ def calculate_multi_component_revision(
             {
                 "component_index": i + 1,
                 "description": comp.get("description", f"Componente {i + 1}"),
-                "amount": comp["amount"],
+                "amount": comp_amount,
                 "result": result,
             }
         )
+        total_amount += comp_amount
 
-        total_amount += comp["amount"]
-        weighted_revision += result["revision_amount"]
+    if total_amount <= 0:
+        return {"error": "L'importo totale delle componenti deve essere maggiore di zero."}
 
-    # Calcola variazione percentuale complessiva
-    overall_variation = (weighted_revision / total_amount) * 100 if total_amount > 0 else 0
-    overall_variation = _round(overall_variation, 4)
+    # Art. 13, c. 1, lett. c): media ponderata delle variazioni degli indici
+    weighted_var_exact = 0.0
+    comp_terms: list[str] = []
+    for item in component_results:
+        w_ratio = item["amount"] / total_amount
+        w_pct = _round(w_ratio * 100.0, 2)
+        c_var = float(item["result"]["variation_percent"])
+        item["weight_percent"] = w_pct
+        item["weighted_contribution_percent"] = _round(w_ratio * c_var, 4)
+        weighted_var_exact += w_ratio * c_var
+        comp_terms.append(f"({_fmt_num(w_pct)}% × {_fmt_num(c_var, 4)}%)")
 
+    overall_variation = _round(weighted_var_exact, 4)
     is_threshold_exceeded = abs(overall_variation) > threshold
 
-    rev_display = format_it_currency(abs(weighted_revision) if is_threshold_exceeded else 0)
+    overall_steps: list[dict[str, Any]] = [
+        {
+            "step": 0,
+            "description": "Parametri normativi applicabili (Art. 13)",
+            "details": {
+                "tipo_contratto": contract_type,
+                "soglia_attivazione": f"{_fmt_num(threshold)}%",
+                "coefficiente_riconoscimento": f"{_fmt_num(coefficient)}%",
+                "riferimento": f"{params['reference']}, Art. 13",
+            },
+            "result": f"Soglia {_fmt_num(threshold)}%, Coefficiente {_fmt_num(coefficient)}%",
+        },
+        {
+            "step": 1,
+            "description": "Media ponderata delle variazioni degli indici (Art. 13, c. 1, lett. c)",
+            "formula": "V_compl = Σ (Importo_i / Importo_tot) × V_i",
+            "calculation": " + ".join(comp_terms) + f" = {_fmt_num(overall_variation, 4)}%",
+            "result": f"Variazione complessiva: {_fmt_num(overall_variation, 4)}%",
+        },
+        {
+            "step": 2,
+            "description": "Verifica soglia complessiva di attivazione (Art. 13, c. 1, lett. d)",
+            "formula": "|V_compl%| > Soglia%",
+            "calculation": f"|{_fmt_num(overall_variation, 4)}%| > {_fmt_num(threshold)}%",
+            "result": "SOGLIA SUPERATA" if is_threshold_exceeded else "SOGLIA NON SUPERATA",
+        },
+    ]
+
+    if not is_threshold_exceeded:
+        for item in component_results:
+            item["result"] = {**item["result"], "revision_amount": 0.0, "is_applicable": False}
+        return {
+            "is_multi_component": True,
+            "contract_type": contract_type,
+            "total_amount": total_amount,
+            "components": component_results,
+            "overall_variation_percent": overall_variation,
+            "variation_percent": overall_variation,
+            "threshold_percent": threshold,
+            "threshold_exceeded": False,
+            "excess_percent": 0.0,
+            "recognition_percent": coefficient,
+            "apply_only_exceeding_components": apply_only_exceeding_components,
+            "revision_amount": 0.0,
+            "revision_type": None,
+            "overall_steps": overall_steps,
+            "steps": overall_steps,
+            "is_applicable": False,
+            "summary": (
+                f"Contratto multi-componente: {len(components)} componenti. "
+                f"Variazione complessiva {_fmt_num(overall_variation)}%. "
+                "Soglia NON superata. Revisione: € 0,00"
+            ),
+            "normative_reference": f"{params['reference']}, Art. 13 - Appalti multi-oggetto",
+        }
+
+    excess = (
+        overall_variation - threshold
+        if overall_variation > 0
+        else overall_variation + threshold
+    )
+    excess = _round(excess, 4)
+
+    if apply_only_exceeding_components:
+        final_revision = _round(
+            sum(
+                float(item["result"]["revision_amount"])
+                for item in component_results
+                if item["result"].get("threshold_exceeded")
+            ),
+            2,
+        )
+        for item in component_results:
+            if not item["result"].get("threshold_exceeded"):
+                item["result"] = {
+                    **item["result"],
+                    "revision_amount": 0.0,
+                    "is_applicable": False,
+                }
+        rule_desc = (
+            "Calcolo su sole prestazioni con variazione individuale > soglia "
+            "(Art. 13, c. 1, lett. e)"
+        )
+        rule_formula = "Σ Revisione_i per le componenti con |V_i| > Soglia%"
+        rule_calc = " + ".join(
+            f"{item['description']}: {format_it_currency(item['result']['revision_amount'])}"
+            for item in component_results
+        )
+    else:
+        final_revision = _round(total_amount * (excess / 100.0) * (coefficient / 100.0), 2)
+        for item in component_results:
+            comp_share = _round(item["amount"] * (excess / 100.0) * (coefficient / 100.0), 2)
+            item["result"] = {
+                **item["result"],
+                "revision_amount": comp_share,
+                "is_applicable": True,
+            }
+        rule_desc = "Determinazione somma sulla variazione complessiva (Art. 13, c. 1, lett. e)"
+        rule_formula = "Importo_tot × (Eccedenza% / 100) × (Coefficiente% / 100)"
+        rule_calc = (
+            f"{format_it_currency(total_amount)} × ({_fmt_num(excess)} / 100) "
+            f"× ({_fmt_num(coefficient)} / 100)"
+        )
+
+    overall_steps.append(
+        {
+            "step": 3,
+            "description": "Calcolo quota eccedente la soglia",
+            "formula": "V_compl% - Soglia% (o + Soglia% se negativa)",
+            "calculation": (
+                f"{_fmt_num(overall_variation)}% "
+                f"{'−' if overall_variation > 0 else '+'} {_fmt_num(threshold)}% "
+                f"= {_fmt_num(excess)}%"
+            ),
+            "result": f"Eccedenza complessiva: {_fmt_num(excess)}%",
+        }
+    )
+    overall_steps.append(
+        {
+            "step": 4,
+            "description": rule_desc,
+            "formula": rule_formula,
+            "calculation": rule_calc,
+            "result": format_it_currency(final_revision),
+        }
+    )
+
+    rev_type = (
+        "aumento" if final_revision > 0 else "diminuzione" if final_revision < 0 else "nulla"
+    )
     return {
         "is_multi_component": True,
         "contract_type": contract_type,
         "total_amount": total_amount,
         "components": component_results,
         "overall_variation_percent": overall_variation,
+        "variation_percent": overall_variation,
         "threshold_percent": threshold,
-        "threshold_exceeded": is_threshold_exceeded,
-        "revision_amount": weighted_revision if is_threshold_exceeded else 0.0,
-        "is_applicable": is_threshold_exceeded,
+        "threshold_exceeded": True,
+        "excess_percent": excess,
+        "recognition_percent": coefficient,
+        "apply_only_exceeding_components": apply_only_exceeding_components,
+        "revision_amount": final_revision,
+        "revision_type": rev_type,
+        "overall_steps": overall_steps,
+        "steps": overall_steps,
+        "is_applicable": True,
         "summary": (
             f"Contratto multi-componente: {len(components)} componenti. "
             f"Variazione complessiva {_fmt_num(overall_variation)}%. "
-            f"{'Soglia SUPERATA' if is_threshold_exceeded else 'Soglia NON superata'}. "
-            f"Revisione: {rev_display}"
+            f"Soglia SUPERATA. "
+            f"Revisione: {format_it_currency(abs(final_revision))}"
         ),
         "normative_reference": f"{params['reference']}, Art. 13 - Appalti multi-oggetto",
     }

@@ -46,6 +46,47 @@ def release_lock(db: Session) -> None:
     db.commit()
 
 
+def process_waiting_works_sals(db: Session) -> dict[str, Any]:
+    """Elabora le SAL lavori in stato waiting_data con periodo gia maturato."""
+    from app.models.works_sal import WorksSal, WorksSalStatus
+    from app.services.works_sal_service import refresh_and_recalculate_sals
+
+    queries_run = 0
+    queries_failed = 0
+    details: list[dict] = []
+
+    waiting_sals = (
+        db.query(WorksSal)
+        .filter(
+            WorksSal.status == WorksSalStatus.waiting_data.value,
+            WorksSal.period_end <= date.today(),
+        )
+        .all()
+    )
+    waiting_case_ids = list(dict.fromkeys(s.case_id for s in waiting_sals))
+    for cid in waiting_case_ids:
+        try:
+            out = refresh_and_recalculate_sals(db, cid)
+            queries_run += int(out.get("queries_run", 0) or 0)
+            queries_failed += int(out.get("queries_failed", 0) or 0)
+            details.append(
+                {
+                    "works_case": str(cid),
+                    "calculated": out.get("calculated", 0),
+                    "waiting_data": out.get("waiting_data", 0),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            queries_failed += 1
+            details.append({"works_case": str(cid), "error": str(exc)})
+
+    return {
+        "queries_run": queries_run,
+        "queries_failed": queries_failed,
+        "details": details,
+    }
+
+
 def run_due(
     db: Session,
     trigger: str = "manual",
@@ -200,6 +241,13 @@ def run_due(
             plan.next_comparison_period = future[0] if future else None
             plan.last_checked_at = datetime.now(timezone.utc)
             db.commit()
+
+        # Pass SAL Lavori in attesa dati (waiting_data) con periodo maturato
+        if weekday is None and hour is None:
+            ws_out = process_waiting_works_sals(db)
+            queries_run += ws_out["queries_run"]
+            queries_failed += ws_out["queries_failed"]
+            details.extend(ws_out["details"])
 
         run.status = "success" if queries_failed == 0 else "partial"
     except Exception as e:

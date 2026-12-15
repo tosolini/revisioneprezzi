@@ -18,6 +18,9 @@ interface TolSelectorProps {
   onChange: (selections: TolSelection[]) => void
   multiSelect?: boolean
   disabled?: boolean
+  worksMethod?: 'tabella_b' | 'tabella_c'
+  restrictToCodes?: string[]
+  lockExistingCodes?: boolean
 }
 
 export default function TolSelector({
@@ -25,6 +28,9 @@ export default function TolSelector({
   onChange,
   multiSelect = false,
   disabled = false,
+  worksMethod = 'tabella_b',
+  restrictToCodes,
+  lockExistingCodes = false,
 }: TolSelectorProps) {
   const [tols, setTols] = useState<TolOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -50,8 +56,10 @@ export default function TolSelector({
 
   const handleToggleTol = (code: string) => {
     if (disabled) return
+    if (restrictToCodes && !restrictToCodes.includes(code)) return
     const exists = value.find(s => s.code === code)
     if (exists) {
+      if (lockExistingCodes) return
       const remaining = value.filter(s => s.code !== code)
       if (remaining.length === 0) {
         onChange([])
@@ -109,6 +117,38 @@ export default function TolSelector({
 
   const totalWeight = value.reduce((sum, s) => sum + s.weight, 0)
   const isWeightValid = Math.abs(totalWeight - 100) < 0.01
+  const belowFourTols = multiSelect && value.length > 1
+    ? value.filter(s => s.weight > 0 && (worksMethod === 'tabella_c' ? s.weight <= 4 : s.weight < 4))
+    : []
+  const canExcludeBelowFour =
+    worksMethod !== 'tabella_c' && belowFourTols.length > 0 && value.some(s => s.weight >= 4)
+  const wasteTriggerCodes = ['TOL.4', 'TOL.9', 'TOL.10', 'TOL.18', 'TOL.19']
+  const selectedWasteTriggers = value.filter(s => wasteTriggerCodes.includes(s.code))
+  const hasTol20 = value.some(s => s.code === 'TOL.20')
+  const tol20ExistsInCatalog = tols.some(t => t.code === 'TOL.20')
+
+  const handleExcludeBelowFour = () => {
+    if (disabled || !canExcludeBelowFour) return
+    const kept = value.filter(s => s.weight >= 4)
+    if (kept.length === 0) return
+    if (kept.length === 1) {
+      onChange([{ ...kept[0], weight: 100 }])
+      return
+    }
+    const keptSum = kept.reduce((sum, s) => sum + s.weight, 0)
+    if (keptSum <= 0) return
+    const scaled = kept.map(s => ({
+      ...s,
+      weight: Number(((s.weight / keptSum) * 100).toFixed(2)),
+    }))
+    const scaledSum = scaled.reduce((sum, s) => sum + s.weight, 0)
+    const maxIdx = scaled.reduce((best, s, idx, arr) => (s.weight > arr[best].weight ? idx : best), 0)
+    scaled[maxIdx] = {
+      ...scaled[maxIdx],
+      weight: Number((scaled[maxIdx].weight + (100 - scaledSum)).toFixed(2)),
+    }
+    onChange(scaled)
+  }
 
   if (loading) {
     return (
@@ -145,6 +185,10 @@ export default function TolSelector({
     )
   }
 
+  const visibleTols = restrictToCodes && restrictToCodes.length > 0
+    ? tols.filter(t => restrictToCodes.includes(t.code))
+    : tols
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div
@@ -157,14 +201,15 @@ export default function TolSelector({
         }}
       >
         <div style={{ maxHeight: 380, overflowY: 'auto' }}>
-          {tols.length === 0 ? (
+          {visibleTols.length === 0 ? (
             <div style={{ padding: 24, textAlign: 'center', color: 'var(--color-text-muted)', fontSize: 13 }}>
               Nessuna TOL disponibile nel catalogo. Verifica il seed del database.
             </div>
           ) : (
-            tols.map(tol => {
+            visibleTols.map(tol => {
             const selected = value.find(s => s.code === tol.code)
             const isExpanded = expandedTol === tol.code
+            const checkboxDisabled = disabled || (!!selected && lockExistingCodes)
 
             return (
               <div
@@ -181,13 +226,13 @@ export default function TolSelector({
                     type={multiSelect ? 'checkbox' : 'radio'}
                     checked={!!selected}
                     onChange={() => handleToggleTol(tol.code)}
-                    disabled={disabled}
+                    disabled={checkboxDisabled}
                     style={{
                       marginTop: 4,
                       width: 16,
                       height: 16,
                       accentColor: 'var(--color-primary)',
-                      cursor: disabled ? 'not-allowed' : 'pointer',
+                      cursor: checkboxDisabled ? 'not-allowed' : 'pointer',
                     }}
                   />
 
@@ -442,6 +487,115 @@ export default function TolSelector({
               >
                 {isWeightValid ? '✓ Pesi corretti' : '⚠️ La somma dei pesi deve essere 100%'}
               </p>
+            </div>
+          )}
+
+          {(belowFourTols.length > 0 || (worksMethod === 'tabella_c' && value.length > 0)) && (
+            <div
+              style={{
+                marginTop: 6,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'var(--color-bg-info)',
+                border: '1px solid var(--color-border-info)',
+                fontSize: 11.5,
+                color: 'var(--color-text-info)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>
+                {worksMethod === 'tabella_c' ? (
+                  <>
+                    <strong>Art. 4, c. 3, lett. b) & Tabella C, p. 1–2:</strong> con metodologia Tabella C non è ammessa l&apos;espunzione delle TOL &le; 4%
+                    {belowFourTols.length > 0 ? ` (${belowFourTols.map(t => t.code).join(', ')})` : ''}: tutte le TOL concorrono all&apos;indice di progetto IS (con quota costi sicurezza PSC ripartita secondo i documenti di gara).
+                  </>
+                ) : (
+                  <>
+                    <strong>Art. 4, c. 3, lett. b) Allegato II.2-bis:</strong> con metodologia ordinaria Tabella B è facoltà escludere le TOL con peso &lt; 4% ({belowFourTols.map(t => t.code).join(', ')}); in caso di Tabella C restano invece incluse ai fini dell&apos;attivazione.
+                  </>
+                )}
+              </span>
+              {canExcludeBelowFour && (
+                <button
+                  type="button"
+                  onClick={handleExcludeBelowFour}
+                  disabled={disabled}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--color-border-info)',
+                    background: 'var(--color-bg-card)',
+                    color: 'var(--color-text-info)',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: disabled ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  Escludi TOL &lt; 4% e riproporziona a 100%
+                </button>
+              )}
+            </div>
+          )}
+
+          {selectedWasteTriggers.length > 0 && !hasTol20 && (
+            <div
+              style={{
+                marginTop: 6,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'var(--color-bg-warning, #fffbeb)',
+                border: '1px solid var(--color-border-warning, #f59e0b)',
+                fontSize: 11.5,
+                color: 'var(--color-text-warning, #92400e)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>
+                <strong>Art. 4, c. 4 Allegato II.2-bis (Rifiuti):</strong> per {selectedWasteTriggers.map(t => t.code).join(', ')} gli oneri rifiuti non sono automaticamente ricompresi: valutare l&apos;elemento di costo rifiuti tramite <strong>TOL.20</strong> e relativo peso.
+              </span>
+              {tol20ExistsInCatalog && multiSelect && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleTol('TOL.20')}
+                  disabled={disabled}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--color-border-warning, #f59e0b)',
+                    background: 'var(--color-bg-card)',
+                    color: 'var(--color-text-warning, #92400e)',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: disabled ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  + Aggiungi TOL.20
+                </button>
+              )}
+            </div>
+          )}
+
+          {hasTol20 && selectedWasteTriggers.length === 0 && value.length > 1 && (
+            <div
+              style={{
+                marginTop: 6,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'var(--color-bg-info)',
+                border: '1px solid var(--color-border-info)',
+                fontSize: 11.5,
+                color: 'var(--color-text-info)',
+              }}
+            >
+              <strong>Art. 4, c. 4 Allegato II.2-bis:</strong> al di fuori di TOL.4, TOL.9, TOL.10, TOL.18 e TOL.19 gli oneri relativi alla componente rifiuti si intendono già ricompresi all&apos;interno delle singole TOL.
             </div>
           )}
         </div>

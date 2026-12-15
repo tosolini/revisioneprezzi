@@ -290,8 +290,15 @@ function renderMarkdown(md: string, query = ''): string {
       continue
     }
 
+    const pAnchor = /^\*\*TABELLA B\*\*$/i.test(line.trim())
+      ? ' id="tabella-b"'
+      : /^\*\*TABELLA C\*\*$/i.test(line.trim())
+      ? ' id="tabella-c"'
+      : /^\*\*TABELLA A\*\*$/i.test(line.trim())
+      ? ' id="tabella-a"'
+      : ''
     const renderedText = query.trim() ? highlightHtmlText(inlineFormat(line), query) : inlineFormat(line)
-    html.push(`<p style="margin:0.4em 0;line-height:1.8;color:var(--color-text-secondary);font-size:13px">${renderedText}</p>`)
+    html.push(`<p${pAnchor} style="margin:0.4em 0;line-height:1.8;color:var(--color-text-secondary);font-size:13px">${renderedText}</p>`)
   }
 
   if (inTable) flushTable()
@@ -363,8 +370,8 @@ export default function MarkdownDocPage({ src, searchPlaceholder, quickNav }: { 
         .doc-quicknav { display: flex; gap: 10px; flex-wrap: wrap; margin: 0.8em 0 1em; }
         .doc-quicknav a { display: inline-block; padding: 8px 14px; border: 1px solid var(--color-primary); border-radius: 8px; color: var(--color-primary); text-decoration: none; font-size: 13px; font-weight: 600; }
         .doc-quicknav a:hover { background: var(--color-primary); color: #fff; }
-        li[id^="tabella-"] { scroll-margin-top: 70px; }
-        li[id^="tabella-"]:target { background: rgba(255, 204, 0, 0.15); border-radius: 6px; }
+        li[id^="tabella-"], p[id^="tabella-"] { scroll-margin-top: 70px; }
+        li[id^="tabella-"]:target, p[id^="tabella-"]:target { background: rgba(255, 204, 0, 0.15); border-radius: 6px; padding: 2px 6px; }
         .search-shell { display: flex; gap: 10px; align-items: center; margin-bottom: 18px; }
         .search-input { flex: 1; border: 1px solid var(--color-border); border-radius: 8px; padding: 10px 12px; background: var(--color-bg-page); color: var(--color-text-primary); font-size: 14px; }
         .search-button { border: 1px solid var(--color-border); background: transparent; color: var(--color-text-secondary); border-radius: 8px; padding: 10px 12px; cursor: pointer; }

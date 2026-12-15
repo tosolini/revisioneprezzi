@@ -39,6 +39,9 @@ export interface CaseItem {
   created_by: string | null
   created_at: string
   has_revision_plan?: boolean
+  has_works_sals?: boolean
+  works_sals_count?: number
+  contract_type?: string | null
 }
 
 export interface CaseDetail extends CaseItem {

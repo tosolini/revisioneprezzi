@@ -16,6 +16,11 @@ class RevisionResult(Base):
     cycle_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("revision_cycle.id"), nullable=True
     )
+    works_sal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("works_sal.id", name="fk_revision_result_works_sal", ondelete="SET NULL"),
+        nullable=True,
+    )
     base_value: Mapped[float | None] = mapped_column(Float)
     comparison_value: Mapped[float | None] = mapped_column(Float)
     variation_percent: Mapped[float | None] = mapped_column(Float)

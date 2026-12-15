@@ -35,6 +35,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [expandedCase, setExpandedCase] = useState<string | null>(null)
   const [cyclesByCase, setCyclesByCase] = useState<Record<string, any[]>>({})
+  const [worksSalsByCase, setWorksSalsByCase] = useState<Record<string, { summary: any; sals: any[] }>>({})
   const [deleteDraftsOpen, setDeleteDraftsOpen] = useState(false)
   const [deleteDraftsBusy, setDeleteDraftsBusy] = useState(false)
   const [deleteCaseTarget, setDeleteCaseTarget] = useState<CaseItem | null>(null)
@@ -669,6 +670,11 @@ export default function Dashboard() {
                   {c.has_revision_plan && (
                     <span style={{ fontSize: 10, fontWeight: 600, padding: '2px 6px', borderRadius: 6, background: 'var(--color-bg-info)', color: 'var(--color-text-info)' }}>Ricorrente</span>
                   )}
+                  {(c.contract_type === 'works' || c.has_works_sals) && (
+                    <span style={{ fontSize: 10, fontWeight: 600, padding: '2px 6px', borderRadius: 6, background: 'var(--color-bg-info)', color: 'var(--color-text-info)' }}>
+                      Lavori{c.works_sals_count ? ` · ${c.works_sals_count} SAL` : ''}
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
                   {c.created_by && `${c.created_by} · `}{formatDate(c.created_at)}
@@ -733,6 +739,32 @@ export default function Dashboard() {
                     {expandedCase === c.id ? '▲' : '▼'} Cicli
                   </button>
                 )}
+                {(c.contract_type === 'works' || c.has_works_sals) && (
+                  <button
+                    onClick={async e => {
+                      e.stopPropagation()
+                      const next = expandedCase === c.id ? null : c.id
+                      setExpandedCase(next)
+                      if (next && !worksSalsByCase[next]) {
+                        try {
+                          const res = await fetch(`/api/v1/cases/${next}/works-sals`)
+                          if (res.ok) {
+                            const j = await res.json()
+                            setWorksSalsByCase(prev => ({ ...prev, [next]: { summary: j.summary || null, sals: j.sals || [] } }))
+                          } else {
+                            setWorksSalsByCase(prev => ({ ...prev, [next]: { summary: null, sals: [] } }))
+                          }
+                        } catch {
+                          setWorksSalsByCase(prev => ({ ...prev, [next]: { summary: null, sals: [] } }))
+                        }
+                      }
+                    }}
+                    title="Mostra SAL revisionali lavori"
+                    style={{ padding: '4px 8px', border: '1px solid var(--color-border)', borderRadius: 6, background: 'var(--color-bg-card)', color: 'var(--color-text-muted)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+                  >
+                    {expandedCase === c.id ? '▲' : '▼'} SAL
+                  </button>
+                )}
                 <button
                   onClick={async e => {
                     e.stopPropagation()
@@ -780,6 +812,94 @@ export default function Dashboard() {
                 </button>
               </div>
             </div>
+            {(c.contract_type === 'works' || c.has_works_sals) && expandedCase === c.id && (() => {
+              const info = worksSalsByCase[c.id]
+              const salsList = info?.sals || []
+              const sm = info?.summary
+              return (
+                <div style={{ marginTop: 4, padding: '10px 16px', background: 'var(--color-bg-muted)', borderRadius: 8, fontSize: 12 }}>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', color: 'var(--color-text-muted)' }}>
+                      {sm?.contract_amount != null && (
+                        <span>Contratto: <strong style={{ color: 'var(--color-text-primary)' }}>{formatItCurrency(sm.contract_amount)}</strong></span>
+                      )}
+                      {sm && (
+                        <span>SAL maturati: <strong style={{ color: 'var(--color-text-primary)' }}>{formatItCurrency(sm.total_sal_amount ?? 0)}</strong></span>
+                      )}
+                      {sm?.total_revision_amount != null && (
+                        <span>Revisione totale: <strong style={{ color: 'var(--color-text-primary)' }}>{formatItCurrency(sm.total_revision_amount, { signed: true })}</strong></span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        onClick={e => {
+                          e.stopPropagation()
+                          navigate(c.current_step >= 5 ? `/cases/${c.id}/report` : `/cases/${c.id}/wizard-v2`)
+                        }}
+                        style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+                      >
+                        Gestisci SAL →
+                      </button>
+                      <button
+                        onClick={async e => {
+                          e.stopPropagation()
+                          try {
+                            const rr = await fetch(`/api/v1/report/v2/cases/${c.id}`)
+                            if (!rr.ok) throw new Error(`HTTP ${rr.status}`)
+                            const repData = await rr.json()
+                            const { downloadReportPdf } = await import('../utils/reportPdf')
+                            await downloadReportPdf(repData, `report-sal-${c.id}.pdf`, c.title)
+                          } catch {
+                            alert('Errore generazione PDF SAL')
+                          }
+                        }}
+                        style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-card)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+                      >
+                        Scarica PDF SAL
+                      </button>
+                    </div>
+                  </div>
+                  {salsList.length === 0 ? (
+                    <div style={{ color: 'var(--color-text-light)', fontStyle: 'italic' }}>Nessuna SAL inserita.</div>
+                  ) : (
+                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr style={{ color: 'var(--color-text-muted)' }}>
+                          <th style={{ textAlign: 'left', padding: '4px 6px' }}>#</th>
+                          <th style={{ textAlign: 'left', padding: '4px 6px' }}>SAL</th>
+                          <th style={{ textAlign: 'left', padding: '4px 6px' }}>Periodo</th>
+                          <th style={{ textAlign: 'right', padding: '4px 6px' }}>Importo SAL</th>
+                          <th style={{ textAlign: 'right', padding: '4px 6px' }}>Var. %</th>
+                          <th style={{ textAlign: 'right', padding: '4px 6px' }}>Revisione €</th>
+                          <th style={{ textAlign: 'left', padding: '4px 6px' }}>Stato</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {salsList.map((s: any) => (
+                          <tr key={s.id} style={{ borderTop: '1px solid var(--color-border-light)' }}>
+                            <td style={{ padding: '4px 6px' }}>{s.sequence_no}</td>
+                            <td style={{ padding: '4px 6px', fontWeight: 600 }}>{s.label}</td>
+                            <td style={{ padding: '4px 6px', fontFamily: 'monospace' }}>
+                              {s.period_start === s.period_end
+                                ? s.period_start?.slice(0, 7)
+                                : `${s.period_start?.slice(0, 7)} → ${s.period_end?.slice(0, 7)}`}
+                            </td>
+                            <td style={{ padding: '4px 6px', textAlign: 'right' }}>{formatItCurrency(s.amount ?? 0)}</td>
+                            <td style={{ padding: '4px 6px', textAlign: 'right' }}>
+                              {s.variation_percent != null ? formatItPercent(s.variation_percent, { decimals: 2, signed: true }) : '—'}
+                            </td>
+                            <td style={{ padding: '4px 6px', textAlign: 'right', fontWeight: 600 }}>
+                              {s.revision_amount != null ? formatItCurrency(s.revision_amount, { signed: true }) : '—'}
+                            </td>
+                            <td style={{ padding: '4px 6px' }}>{cycleStatusLabel(s.status)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )
+            })()}
             {c.has_revision_plan && expandedCase === c.id && (
               <div style={{ marginTop: 4, padding: '10px 16px', background: 'var(--color-bg-muted)', borderRadius: 8, fontSize: 12 }}>
                 <div style={{ marginBottom: 8 }}>

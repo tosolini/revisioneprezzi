@@ -23,6 +23,8 @@ from app.models.scheduler_run import SchedulerRun
 from app.models.index_base_link import IndexBaseLink
 from app.models.tol import TolAssignment, TolIndexSeries, TolMaster
 from app.models.wizard_answer import WizardAnswer
+from app.models.works_sal import WorksSal, WorksSalStatus
+from app.models.works_variant import WorksVariant, WorksVariantType
 
 __all__ = [
     "AtecoCatalog",
@@ -55,4 +57,8 @@ __all__ = [
     "TolIndexSeries",
     "TolMaster",
     "WizardAnswer",
+    "WorksSal",
+    "WorksSalStatus",
+    "WorksVariant",
+    "WorksVariantType",
 ]

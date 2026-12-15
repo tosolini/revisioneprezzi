@@ -16,6 +16,8 @@ class TolMasterBase(BaseModel):
     is_specialized: bool = Field(False, description="TOL specializzata (priorità assegnazione)")
     notes: str | None = None
 
+    model_config = ConfigDict(from_attributes=True)
+
 
 class TolMasterResponse(TolMasterBase):
     sequence: int = Field(..., description="Numero sequenziale 1-20")

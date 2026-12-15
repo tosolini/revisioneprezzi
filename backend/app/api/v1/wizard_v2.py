@@ -1,6 +1,7 @@
 import json
 import logging
 from datetime import date as _date
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,6 +15,8 @@ from app.models.cpv_assignment import CpvAssignment
 from app.models.cpv_catalog import CpvCatalog
 from app.models.tol import TolAssignment
 from app.models.wizard_answer import WizardAnswer
+from app.models.works_sal import WorksSal, WorksSalStatus
+from app.schemas.works_sal import WorksSalTolBreakdown
 
 _LOG = logging.getLogger(__name__)
 
@@ -53,16 +56,21 @@ class WizardV2State(BaseModel):
     instant_execution: bool | None = None
     # Dati contrattuali step 3: date ISO YYYY-MM-DD, durata in mesi interi.
     stipulation_date: str | None = None
+    award_date: str | None = None
+    procedure_start_date: str | None = None
     execution_start_date: str | None = None
     contract_end_date: str | None = None
     duration_months: int | None = None
     tol_selections: list[TolSelectionSchema] = []
     works_pre_tol: bool = False
+    works_calculation_method: Literal["tabella_b", "tabella_c"] = "tabella_b"
+    tabella_c_motivation: str | None = None
     pre_tol_threshold_override: float | None = None
     pre_tol_recognition_override: float | None = None
     cpv_code: str | None = None
     cpv_description: str | None = None
     cpv_selections: list[WizardCpvSelection] = []
+    cpv_override_reasons: dict[str, str] | None = None
     ateco_selections: list[WizardAtecoSelection] = []
     amount: float = 0.0
     base_period: str | None = None
@@ -70,8 +78,15 @@ class WizardV2State(BaseModel):
     indices_config: IndicesConfigSchema | None = None
     result: dict | None = None
     averaging_mode: str | None = None
+    apply_only_exceeding_components: bool = False
     recurrent_enabled: bool = False
     recurrent_frequency: str | None = None
+    # 1ª SAL opzionale per contratti lavori (TOL / Pre-TOL)
+    sal1_label: str | None = None
+    sal1_period_start: str | None = None
+    sal1_period_end: str | None = None
+    sal1_amount: float | None = None
+    sal1_tol_breakdown: WorksSalTolBreakdown | None = None
 
 
 class WizardV2Response(BaseModel):
@@ -187,6 +202,8 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
 
     # Write-canonical: il blob conserva solo il vocabolario chiuso 1.2.0.
     payload.contract_type = normalize_contract_type(payload.contract_type)
+    if payload.works_pre_tol:
+        payload.works_calculation_method = "tabella_b"
 
     existing = (
         db.query(WizardAnswer)
@@ -197,6 +214,39 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
         )
         .first()
     )
+    prev_state: dict = {}
+    if existing and existing.field_value:
+        try:
+            parsed_prev = json.loads(existing.field_value)
+            if isinstance(parsed_prev, dict):
+                prev_state = parsed_prev
+        except (json.JSONDecodeError, TypeError):
+            prev_state = {}
+
+    prev_method = prev_state.get("works_calculation_method") or "tabella_b"
+    if (
+        payload.contract_type == "works"
+        and prev_method != payload.works_calculation_method
+    ):
+        has_approved = (
+            db.query(WorksSal.id)
+            .filter(
+                WorksSal.case_id == case_id,
+                WorksSal.status == WorksSalStatus.approved.value,
+            )
+            .first()
+            is not None
+        )
+        if has_approved:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Art. 5, c. 5 Allegato II.2-bis: la metodologia di calcolo "
+                    "(Tabella B / Tabella C) non può essere modificata dopo "
+                    "l'approvazione delle SAL."
+                ),
+            )
+
     if existing:
         existing.field_value = json.dumps(payload.model_dump())
     else:
@@ -218,6 +268,8 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
         contract.contract_type = payload.contract_type
         if payload.amount > 0:
             contract.amount_subject_to_revision = payload.amount
+            if payload.contract_type == "works":
+                contract.contract_amount_total = payload.amount
         # Specchio pieno del blob (None compreso): il blob è la fonte,
         # la proiezione lo segue. I flag restano puro dato operativo:
         # nessun effetto su validazione, branching o calcolo.
@@ -240,6 +292,37 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
                         weight_percent=sel.weight,
                     )
                 )
+        prev_base = _parse_iso_date(prev_state.get("base_period"))
+        new_base = _parse_iso_date(payload.base_period)
+        prev_tols = prev_state.get("tol_selections") or []
+        new_tols = [s.model_dump() for s in payload.tol_selections]
+        prev_cfg = prev_state.get("indices_config")
+        new_cfg = payload.indices_config.model_dump() if payload.indices_config else None
+        if (
+            prev_base != new_base
+            or prev_tols != new_tols
+            or prev_cfg != new_cfg
+            or bool(prev_state.get("works_pre_tol")) != bool(payload.works_pre_tol)
+            or prev_method != payload.works_calculation_method
+            or prev_state.get("procedure_start_date") != payload.procedure_start_date
+            or prev_state.get("pre_tol_threshold_override") != payload.pre_tol_threshold_override
+            or (
+                prev_state.get("pre_tol_recognition_override")
+                != payload.pre_tol_recognition_override
+            )
+        ):
+            from app.services.works_sal_service import invalidate_unapproved_sals_on_config_change
+
+            invalidate_unapproved_sals_on_config_change(
+                db,
+                case_id,
+                new_base_period=new_base,
+                only_origin=(
+                    prev_base == new_base
+                    and bool(prev_state.get("works_pre_tol")) == bool(payload.works_pre_tol)
+                    and prev_method == payload.works_calculation_method
+                ),
+            )
 
     if payload.contract_type in ("services", "supplies", "mixed") and (
         payload.cpv_selections or payload.cpv_code
@@ -266,8 +349,11 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
             )
 
     case.current_step = payload.current_step
-    # Marca completata solo quando il report V2 (passo 5) ha un risultato calcolato.
-    if payload.current_step >= 5 and payload.result is not None:
+    # Marca completata quando il report V2 (passo 5) ha un risultato calcolato,
+    # oppure per i contratti lavori giunti allo step 5 (SAL inseribili dal Report).
+    if payload.current_step >= 5 and (
+        payload.result is not None or payload.contract_type == "works"
+    ):
         case.status = "completed"
 
     db.commit()

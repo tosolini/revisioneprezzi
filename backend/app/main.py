@@ -20,6 +20,7 @@ from app.api.v1 import (
     tol,
     user_settings,
     wizard_v2,
+    works_sal,
     revision_plans,
     scheduler,
 )
@@ -45,6 +46,7 @@ app.include_router(cpv.router, prefix="/api/v1")
 app.include_router(user_settings.router, prefix="/api/v1")
 app.include_router(tol.router, prefix="/api/v1")
 app.include_router(wizard_v2.router, prefix="/api/v1")
+app.include_router(works_sal.router, prefix="/api/v1")
 app.include_router(revision_plans.router, prefix="/api/v1")
 app.include_router(scheduler.router, prefix="/api/v1")
 

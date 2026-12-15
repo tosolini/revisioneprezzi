@@ -1,6 +1,8 @@
 import MarkdownDocPage from '../components/MarkdownDocPage'
 
 const DLGS36_QUICK_NAV = [
+  { label: 'Vai alla Tabella B', href: '#tabella-b' },
+  { label: 'Vai alla Tabella C', href: '#tabella-c' },
   { label: 'Vai alla Tabella D.2', href: '#tabella-d2' },
   { label: 'Vai alla Tabella D.3', href: '#tabella-d3' },
 ]

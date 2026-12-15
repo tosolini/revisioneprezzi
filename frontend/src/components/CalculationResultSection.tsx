@@ -6,6 +6,7 @@ import {
   normalizeLegacyItNumbers,
 } from '../utils/formatters'
 import PlurimensileTrendChart from './PlurimensileTrendChart'
+import { tabellaCActivationText } from './SalTolBreakdownInput'
 
 interface ComponentRow {
   series_id?: string
@@ -53,7 +54,7 @@ const renderCalcStepExtras = (step: CalcStepLike): React.ReactNode => {
     }
   }
   if (step.step === 1) {
-    for (const key of ['serie', 'modalita', 'periodo_base', 'valore_base_grezzo', 'valore_base', 'periodo_confronto', 'valore_confronto_grezzo', 'valore_confronto', 'periodi_inclusi_media']) {
+    for (const key of ['serie', 'modalita', 'periodo_base', 'periodo_sal_inizio', 'periodo_sal_fine', 'valore_base_grezzo', 'valore_base', 'periodo_confronto', 'valore_confronto_grezzo', 'valore_confronto', 'periodi_inclusi_media']) {
       if (details[key] != null) lines.push(`${key}: ${fmtDetailValue(details[key])}`)
     }
     for (const key of ['used_base_period', 'used_comparison_period']) {
@@ -165,9 +166,28 @@ export default function CalculationResultSection({
             <hr style={hrStyle} />
           </>
         )}
-        <div style={{ background: 'var(--color-bg-info)', border: '1px solid #bfdbfe', borderRadius: 8, padding: 16 }}>
-          <p style={{ color: 'var(--color-text-info)', margin: 0, fontSize: 14 }}>
-            Calcolo non ancora eseguito. Completare i passaggi precedenti o calcolare il ciclo per visualizzare il risultato.
+        <div
+          style={{
+            background: data?.active_sal_status === 'waiting_data' ? 'var(--color-bg-warning, #fffbeb)' : 'var(--color-bg-info)',
+            border: `1px solid ${data?.active_sal_status === 'waiting_data' ? 'var(--color-border-warning, #f59e0b)' : '#bfdbfe'}`,
+            borderRadius: 8,
+            padding: 16,
+          }}
+        >
+          <p
+            style={{
+              color: data?.active_sal_status === 'waiting_data' ? 'var(--color-text-warning, #92400e)' : 'var(--color-text-info)',
+              margin: 0,
+              fontSize: 14,
+            }}
+          >
+            {data?.works_sal_mode
+              ? (!data.active_sal_id
+                  ? 'Nessuna SAL inserita: aggiungi uno Stato di Avanzamento Lavori nel pannello Lavori sopra per calcolare la revisione (Tabella B, Allegato II.2-bis).'
+                  : data.active_sal_status === 'waiting_data'
+                    ? `${data.active_sal_label || 'SAL attiva'} in attesa dati ISTAT definitivi: ${data.active_sal_waiting_reason || 'osservazioni non ancora pubblicate per il periodo indicato.'}`
+                    : `${data.active_sal_label || 'SAL attiva'}: premi Calcola nel pannello SAL per eseguire il calcolo revisionale.`)
+              : 'Calcolo non ancora eseguito. Completare i passaggi precedenti o calcolare il ciclo per visualizzare il risultato.'}
           </p>
         </div>
       </div>
@@ -186,6 +206,41 @@ export default function CalculationResultSection({
           </div>
           <hr style={hrStyle} />
         </>
+      )}
+
+      {data.works_sal_mode && data.active_sal_label && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '8px 12px',
+            borderRadius: 8,
+            background: 'var(--color-bg-muted)',
+            border: '1px solid var(--color-border-light)',
+            fontSize: 12.5,
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 10,
+            alignItems: 'center',
+          }}
+        >
+          <strong>{data.active_sal_label}</strong>
+          {data.calculation_method === 'tabella_c' && (
+            <span style={badgeStyle('blue')}>Tabella C · Art. 5 c. 5</span>
+          )}
+          {data.active_sal_variant && (
+            <span style={{ ...badgeStyle('blue'), background: '#f3e8ff', color: '#6d28d9' }}>
+              {data.active_sal_variant.label} ({data.active_sal_variant.variant_type === 'qualitative' ? 'Qualitativa' : 'Quantitativa'})
+            </span>
+          )}
+          {data.active_sal_period_start && data.active_sal_period_end && (
+            <span style={{ fontFamily: 'monospace' }}>
+              Periodo: {String(data.active_sal_period_start).slice(0, 7)} → {String(data.active_sal_period_end).slice(0, 7)}
+            </span>
+          )}
+          {data.active_sal_amount != null && (
+            <span>Importo SAL: <strong>{formatItCurrency(data.active_sal_amount)}</strong></span>
+          )}
+        </div>
       )}
 
       {data.base_link_applied && (
@@ -229,6 +284,12 @@ export default function CalculationResultSection({
           >
             {formatItPercent(data.variation_percent, { decimals: 2, signed: true })}
           </p>
+          {data.revision_coefficient != null && (
+            <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4, fontFamily: 'monospace' }}>
+              {data.calculation_method === 'tabella_c' ? 'coeff. Tabella C (SAL): ' : 'coeff. Tabella B: '}
+              {formatItNumber(data.revision_coefficient, { decimals: 4 })}
+            </div>
+          )}
         </div>
 
         <div>
@@ -271,6 +332,69 @@ export default function CalculationResultSection({
           )}
         </div>
       </div>
+
+      {data.calculation_method === 'tabella_c' && (
+        <div
+          style={{
+            marginBottom: 18,
+            padding: '12px 14px',
+            borderRadius: 10,
+            background: 'var(--color-bg-muted)',
+            border: '1px solid var(--color-border-info)',
+            fontSize: 12.5,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+          }}
+        >
+          <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>
+            Doppia verifica Tabella C (Art. 5, c. 5 &amp; punto 1 lett. f)
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontFamily: 'monospace', fontSize: 12 }}>
+            <span>
+              Indice Progetto (IS_px):{' '}
+              <strong>
+                {data.project_comparison_value != null
+                  ? formatItNumber(data.project_comparison_value, { decimals: 4 })
+                  : '—'}
+              </strong>{' '}
+              ({data.project_variation_percent != null
+                ? formatItPercent(data.project_variation_percent, { decimals: 2, signed: true })
+                : '—'})
+            </span>
+            <span>
+              Indice SAL (ISSAL_px):{' '}
+              <strong>
+                {data.sal_detail?.mean_normalized_value != null
+                  ? formatItNumber(data.sal_detail.mean_normalized_value, { decimals: 4 })
+                  : '—'}
+              </strong>{' '}
+              ({formatItPercent(data.variation_percent, { decimals: 2, signed: true })})
+            </span>
+          </div>
+          {data.activation_status && (
+            <div style={{ color: data.threshold_exceeded ? 'var(--color-text-success)' : 'var(--color-text-muted)', fontWeight: 600 }}>
+              {tabellaCActivationText(data.activation_status, data.project_variation_percent, data.variation_percent)}
+            </div>
+          )}
+          {data.tabella_c_motivation && (
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+              <strong>Determina a contrarre:</strong> {data.tabella_c_motivation}
+            </div>
+          )}
+          {Array.isArray(data.active_sal_tol_breakdown?.items) && data.active_sal_tol_breakdown.items.length > 0 && (
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
+              <strong>TOL rendicontate nel SAL (netto sicurezza):</strong>{' '}
+              {data.active_sal_tol_breakdown.items
+                .filter((it: any) => (it.weight_percent ?? 0) > 0)
+                .map((it: any) =>
+                  `${it.tol_code} (${formatItPercent(it.weight_percent, { maxDecimals: 2 })}${it.amount != null ? ` · ${formatItCurrency(it.amount)}` : ''})`
+                )
+                .join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
 
       {data.formula_steps && data.formula_steps.length > 0 && (
         <div style={{ marginTop: 20 }}>
@@ -328,7 +452,9 @@ export default function CalculationResultSection({
       {data.plurimensile_detail && (
         <div style={{ marginTop: 20 }}>
           <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
-            Dettaglio SAL Plurimensile (Base 100 e Media Periodo)
+            {data.works_sal_mode
+              ? `Dettaglio Indici Base 100 — ${data.sal_detail?.sal_label || data.active_sal_label || 'SAL attiva'}${data.sal_detail?.sal_type === 'monthly' ? ' (SAL Mensile · punto 6.a)' : data.sal_detail?.months_count ? ` (Plurimensile · ${data.sal_detail.months_count} mesi · punto 6.b)` : ''}`
+              : 'Dettaglio SAL Plurimensile (Base 100 e Media Periodo)'}
           </p>
           {(Array.isArray(data.plurimensile_detail.monthly_points)
             ? [{ series_id: data.plurimensile_detail.series_id, weight: 100, raw_base_value: data.plurimensile_detail.raw_base_value, mean_normalized_value: data.plurimensile_detail.mean_normalized_value, monthly_points: data.plurimensile_detail.monthly_points, missing_periods: data.plurimensile_detail.missing_periods }]

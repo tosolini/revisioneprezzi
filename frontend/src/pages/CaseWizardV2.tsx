@@ -3,8 +3,15 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import ContractTypeSelector from '../components/ContractTypeSelector'
 import TolSelector from '../components/TolSelector'
+import SalTolBreakdownInput, {
+  WorksSalTolBreakdown,
+  isTolBreakdownValid,
+  syncBreakdownWithProjectTols,
+} from '../components/SalTolBreakdownInput'
+import MonthYearPicker from '../components/MonthYearPicker'
 import ReportV2View from '../components/ReportV2View'
 import RevisionCyclesPanel, { RevisionCycleItem } from '../components/RevisionCyclesPanel'
+import WorksSalPanel, { WorksSalItem, WorksSalSummary } from '../components/WorksSalPanel'
 import CpvSearchModal from '../components/CpvSearchModal'
 import { SavedQueryModal } from '../components/SavedQueryModal'
 import type { SavedQueryRef } from '../components/SavedQueryModal'
@@ -135,14 +142,19 @@ interface WizardData {
   is_duration_contract: boolean | null
   instant_execution: boolean | null
   stipulation_date: string
+  award_date: string
+  procedure_start_date: string
   execution_start_date: string
   contract_end_date: string
   duration_months: number | null
   tol_selections?: TolSelection[]
   works_pre_tol?: boolean
+  works_calculation_method?: 'tabella_b' | 'tabella_c'
+  tabella_c_motivation?: string
   pre_tol_threshold_override?: number | null
   pre_tol_recognition_override?: number | null
   cpv_selections: CpvSelection[]
+  cpv_override_reasons?: Record<string, string>
   ateco_selections: AtecoSelection[]
   cpv_code?: string
   cpv_description?: string
@@ -154,6 +166,13 @@ interface WizardData {
   recurrent_enabled?: boolean
   recurrent_frequency?: string
   averaging_mode?: 'point' | 'plurimensile_mean'
+  apply_only_exceeding_components?: boolean
+  sal1_enabled?: boolean
+  sal1_label?: string
+  sal1_period_start?: string
+  sal1_period_end?: string
+  sal1_amount?: number
+  sal1_tol_breakdown?: WorksSalTolBreakdown
 }
 
 interface PracticeMeta {
@@ -199,6 +218,7 @@ interface CpvMapping {
   mode: 'single' | 'weighted'
   manualSingle: string | null
   weights: Record<string, number>
+  overrideArt11_5?: boolean
 }
 
 interface PeriodCoverage {
@@ -206,6 +226,14 @@ interface PeriodCoverage {
   weight: number
   base: { requested: string; used: string | null; value: number | null; exact: boolean; missing_months?: string[] }
   comparison: { requested: string; used: string | null; value: number | null; exact: boolean; missing_months?: string[] }
+  sal_window?: {
+    requested_start: string
+    requested_end: string
+    expected_count: number
+    present_count: number
+    missing_periods: string[]
+    satisfied: boolean
+  } | null
   satisfied: boolean
   missing: boolean
   saved_query?: { id: string; url: string; dataflow_id: string; key_part: string; end_period_strategy: string; start_period_strategy: string; last_run_at: string | null } | null
@@ -368,100 +396,12 @@ function normalizeAteco(code: string): string {
   return digits || code.trim().toUpperCase()
 }
 
-const MONTH_LABELS_V2 = [
-  ['01', 'Gennaio'], ['02', 'Febbraio'], ['03', 'Marzo'], ['04', 'Aprile'],
-  ['05', 'Maggio'], ['06', 'Giugno'], ['07', 'Luglio'], ['08', 'Agosto'],
-  ['09', 'Settembre'], ['10', 'Ottobre'], ['11', 'Novembre'], ['12', 'Dicembre'],
-] as const
-
-function parseMonthValueV2(value: string): [string, string] {
-  const s = (value || '').slice(0, 7)
-  const [year, month] = s.split('-')
-  return [year || '', month || '']
-}
-
-function buildYearRangeV2(): string[] {
-  const cur = new Date().getFullYear()
-  const years: string[] = []
-  for (let y = cur - 15; y <= cur + 15; y++) years.push(String(y))
-  return years
-}
-
-function MonthYearPicker({
-  value,
-  onChange,
-  id,
-}: {
-  value: string
-  onChange: (v: string) => void
-  id?: string
-}) {
-  const [seedYear, seedMonth] = parseMonthValueV2(value)
-  const [year, setYear] = useState(seedYear)
-  const [month, setMonth] = useState(seedMonth)
-  const years = buildYearRangeV2()
-
-  useEffect(() => {
-    const [y, m] = parseMonthValueV2(value)
-    setYear(y)
-    setMonth(m)
-  }, [value])
-
-  const selectStyle: React.CSSProperties = {
-    flex: 1,
-    padding: '10px 12px',
-    border: '1.5px solid var(--color-border)',
-    borderRadius: 10,
-    fontSize: 14,
-    fontFamily: 'inherit',
-    boxSizing: 'border-box',
-    background: 'var(--color-bg-input)',
-    color: 'var(--color-text-primary)',
-    outline: 'none',
-  }
-
-  return (
-    <div style={{ display: 'flex', gap: 10 }}>
-      <select
-        id={id ? `${id}-month` : undefined}
-        value={month}
-        onChange={e => {
-          const m = e.target.value
-          setMonth(m)
-          if (year && m) onChange(`${year}-${m}-01`)
-          else onChange('')
-        }}
-        style={selectStyle}
-        aria-label="Mese"
-      >
-        <option value="">Mese</option>
-        {MONTH_LABELS_V2.map(([v, l]) => (
-          <option key={v} value={v}>
-            {l}
-          </option>
-        ))}
-      </select>
-      <select
-        id={id ? `${id}-year` : undefined}
-        value={year}
-        onChange={e => {
-          const y = e.target.value
-          setYear(y)
-          if (y && month) onChange(`${y}-${month}-01`)
-          else onChange('')
-        }}
-        style={selectStyle}
-        aria-label="Anno"
-      >
-        <option value="">Anno</option>
-        {years.map(y => (
-          <option key={y} value={y}>
-            {y}
-          </option>
-        ))}
-      </select>
-    </div>
-  )
+function countMonthsInclusive(startIso?: string | null, endIso?: string | null): number {
+  if (!startIso || !endIso || startIso.length < 7 || endIso.length < 7) return 0
+  const [sy, sm] = startIso.slice(0, 7).split('-').map(Number)
+  const [ey, em] = endIso.slice(0, 7).split('-').map(Number)
+  if (!sy || !sm || !ey || !em) return 0
+  return (ey - sy) * 12 + (em - sm) + 1
 }
 
 function FlagSelect({
@@ -1075,11 +1015,16 @@ export default function CaseWizardV2() {
     is_duration_contract: null,
     instant_execution: null,
     stipulation_date: '',
+    award_date: '',
+    procedure_start_date: '',
     execution_start_date: '',
     contract_end_date: '',
     duration_months: null,
     works_pre_tol: false,
+    works_calculation_method: 'tabella_b',
+    tabella_c_motivation: '',
     cpv_selections: [],
+    cpv_override_reasons: {},
     ateco_selections: [],
     amount: 0,
     base_period: '',
@@ -1087,6 +1032,12 @@ export default function CaseWizardV2() {
     recurrent_enabled: false,
     recurrent_frequency: 'annual',
     averaging_mode: 'point',
+    apply_only_exceeding_components: false,
+    sal1_enabled: false,
+    sal1_label: '',
+    sal1_period_start: '',
+    sal1_period_end: '',
+    sal1_amount: undefined,
   })
   const [loading, setLoading] = useState(false)
   const [initialLoading, setInitialLoading] = useState(false)
@@ -1097,6 +1048,10 @@ export default function CaseWizardV2() {
   const [selectedCycleId, setSelectedCycleId] = useState<string>('')
   const [cycleAmount, setCycleAmount] = useState<number>(0)
   const [cycleReportLoading, setCycleReportLoading] = useState(false)
+  const [worksSals, setWorksSals] = useState<WorksSalItem[]>([])
+  const [worksSalSummary, setWorksSalSummary] = useState<WorksSalSummary | null>(null)
+  const [selectedSalId, setSelectedSalId] = useState<string>('')
+  const skipNextStep5WorksFetchRef = useRef(false)
   const [pdfState, setPdfState] = useState<{ status: 'idle' | 'loading' | 'error'; message?: string }>({ status: 'idle' })
   const [mappings, setMappings] = useState<Record<string, CpvMapping>>({})
   const [mappingLoading, setMappingLoading] = useState(false)
@@ -1130,8 +1085,17 @@ export default function CaseWizardV2() {
     }
   }, [])
   useEffect(() => {
-    if (id && currentStep === 5) void loadCycles()
-  }, [id, currentStep])
+    if (!id || currentStep !== 5 || !data.contract_type) return
+    if (data.contract_type === 'works') {
+      if (skipNextStep5WorksFetchRef.current) {
+        skipNextStep5WorksFetchRef.current = false
+        return
+      }
+      void loadWorksSals()
+    } else {
+      void loadCycles()
+    }
+  }, [id, currentStep, data.contract_type])
 
   const totalSteps = 5
 
@@ -1166,17 +1130,28 @@ export default function CaseWizardV2() {
           .map(x => ({ ateco_code: String(x['ateco_code'] ?? ''), weight: asNumber(x['weight']) ?? 0 }))
           .filter(x => x.ateco_code.length > 0)
         const stipulation = parseDateStr(s['stipulation_date'])
+        const awardDate = parseDateStr(s['award_date'])
+        const procedureStartDate = parseDateStr(s['procedure_start_date'])
         const execStart = parseDateStr(s['execution_start_date'])
         const endDate = parseDateStr(s['contract_end_date'])
-        // Prefill-if-empty: base ← stipula, confronto ← termine
-        // (fallback avvio). Campi restano editabili, nessuna validazione incrociata.
+        // Prefill-if-empty: base ← provvedimento di aggiudicazione (Art. 4 c. 2 / Art. 12 c. 1),
+        // confronto ← termine (fallback avvio). Data stipula resta mero dato contrattuale.
         const rawBase = typeof s['base_period'] === 'string' ? s['base_period'] : ''
         const rawComparison = typeof s['comparison_period'] === 'string' ? s['comparison_period'] : ''
+        const normType = normalizeContractType(s['contract_type'])
+        const hasSal1 = Boolean(s['sal1_period_start'] || s['sal1_period_end'] || (asNumber(s['sal1_amount']) ?? 0) > 0)
+        const rawReasons = isRecord(s['cpv_override_reasons']) ? s['cpv_override_reasons'] : {}
+        const overrideReasons: Record<string, string> = {}
+        for (const [k, v] of Object.entries(rawReasons)) {
+          if (typeof v === 'string') overrideReasons[k] = v
+        }
         setData({
-          contract_type: normalizeContractType(s['contract_type']),
+          contract_type: normType,
           is_duration_contract: parseFlagValue(s['is_duration_contract']),
           instant_execution: parseFlagValue(s['instant_execution']),
           stipulation_date: stipulation,
+          award_date: awardDate,
+          procedure_start_date: procedureStartDate,
           execution_start_date: execStart,
           contract_end_date: endDate,
           duration_months: parseDuration(s['duration_months']),
@@ -1187,25 +1162,50 @@ export default function CaseWizardV2() {
               }))
             : [],
           works_pre_tol: s['works_pre_tol'] === true,
+          works_calculation_method:
+            s['works_pre_tol'] !== true && s['works_calculation_method'] === 'tabella_c'
+              ? 'tabella_c'
+              : 'tabella_b',
+          tabella_c_motivation:
+            typeof s['tabella_c_motivation'] === 'string' ? s['tabella_c_motivation'] : '',
           pre_tol_threshold_override: asNumber(s['pre_tol_threshold_override']),
           pre_tol_recognition_override: asNumber(s['pre_tol_recognition_override']),
           cpv_selections: cpvSelections,
+          cpv_override_reasons: overrideReasons,
           ateco_selections: atecoSelections,
           cpv_code: cpvSelections[0]?.cpv_code || '',
           cpv_description: cpvSelections[0]?.description || '',
           amount: asNumber(s['amount']) ?? 0,
-          base_period: rawBase || (stipulation ? `${stipulation.slice(0, 7)}-01` : ''),
-          comparison_period: rawComparison || (endDate ? `${endDate.slice(0, 7)}-01` : (execStart ? `${execStart.slice(0, 7)}-01` : '')),
+          base_period: rawBase || (awardDate ? `${awardDate.slice(0, 7)}-01` : ''),
+          comparison_period: normType === 'works' ? '' : (rawComparison || (endDate ? `${endDate.slice(0, 7)}-01` : (execStart ? `${execStart.slice(0, 7)}-01` : ''))),
           indices_config: isRecord(s['indices_config']) ? s['indices_config'] as unknown as IndicesConfig : undefined,
           result: isRecord(s['result']) ? s['result'] as unknown as CalcResultLike : null,
-          recurrent_enabled: s['recurrent_enabled'] === true,
+          recurrent_enabled: normType === 'works' ? false : s['recurrent_enabled'] === true,
           recurrent_frequency: typeof s['recurrent_frequency'] === 'string' ? s['recurrent_frequency'] : 'annual',
           averaging_mode: s['averaging_mode'] === 'plurimensile_mean' ? 'plurimensile_mean' : 'point',
+          apply_only_exceeding_components: s['apply_only_exceeding_components'] === true,
+          sal1_enabled: normType === 'works' ? hasSal1 : false,
+          sal1_label: typeof s['sal1_label'] === 'string' ? s['sal1_label'] : '',
+          sal1_period_start: typeof s['sal1_period_start'] === 'string' ? s['sal1_period_start'] : '',
+          sal1_period_end: typeof s['sal1_period_end'] === 'string' ? s['sal1_period_end'] : '',
+          sal1_amount: asNumber(s['sal1_amount']) ?? undefined,
+          sal1_tol_breakdown: isRecord(s['sal1_tol_breakdown'])
+            ? (s['sal1_tol_breakdown'] as unknown as WorksSalTolBreakdown)
+            : undefined,
         })
-        setCurrentStep(asNumber(s['current_step']) ?? 1)
+        const nextLoadedStep = asNumber(s['current_step']) ?? 1
+        setCurrentStep(nextLoadedStep)
         setInitialLoading(false)
-        const savedStep = asNumber(s['current_step']) ?? 1
-        if (savedStep >= 5) {
+        if (normType === 'works' && nextLoadedStep < 5) {
+          fetch(`/api/v1/cases/${id}/works-sals`)
+            .then(r => (r.ok ? r.json() : null))
+            .then(j => {
+              if (j && Array.isArray(j.sals)) setWorksSals(j.sals)
+              if (j && j.summary) setWorksSalSummary(j.summary)
+            })
+            .catch(() => {})
+        }
+        if (nextLoadedStep >= 5 && normType !== 'works') {
           const savedResult = isRecord(s['result']) ? s['result'] : undefined
           void loadReport(savedResult)
         }
@@ -1255,22 +1255,44 @@ export default function CaseWizardV2() {
           is_duration_contract: d.is_duration_contract,
           instant_execution: d.instant_execution,
           stipulation_date: d.stipulation_date || null,
+          award_date: d.award_date || null,
+          procedure_start_date: d.procedure_start_date || null,
           execution_start_date: d.execution_start_date || null,
           contract_end_date: d.contract_end_date || null,
           duration_months: d.duration_months,
           tol_selections: d.tol_selections || [],
           works_pre_tol: !!d.works_pre_tol,
+          works_calculation_method:
+            d.works_pre_tol ? 'tabella_b' : (d.works_calculation_method ?? 'tabella_b'),
+          tabella_c_motivation: d.tabella_c_motivation?.trim() || null,
           pre_tol_threshold_override: d.pre_tol_threshold_override ?? null,
           pre_tol_recognition_override: d.pre_tol_recognition_override ?? null,
           cpv_code: primary?.cpv_code || d.cpv_code || null,
           cpv_description: primary?.description || d.cpv_description || null,
           cpv_selections: d.cpv_selections,
+          cpv_override_reasons: d.cpv_override_reasons || null,
           ateco_selections: d.ateco_selections,
           amount: d.amount,
           base_period: d.base_period || null,
-          comparison_period: d.comparison_period || null,
+          comparison_period: d.contract_type === 'works' ? null : (d.comparison_period || null),
           indices_config: d.indices_config || null,
-          result: d.result || null,
+          result: d.contract_type === 'works' ? null : (d.result || null),
+          recurrent_enabled: d.contract_type === 'works' ? false : (d.recurrent_enabled ?? false),
+          recurrent_frequency: d.recurrent_frequency ?? 'annual',
+          averaging_mode: d.averaging_mode ?? 'point',
+          apply_only_exceeding_components: d.apply_only_exceeding_components === true,
+          sal1_label: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_label?.trim() || null) : null,
+          sal1_period_start: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_period_start || null) : null,
+          sal1_period_end: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_period_end || null) : null,
+          sal1_amount: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_amount ?? null) : null,
+          sal1_tol_breakdown:
+            d.contract_type === 'works' &&
+            !d.works_pre_tol &&
+            d.works_calculation_method === 'tabella_c' &&
+            d.sal1_enabled &&
+            d.sal1_tol_breakdown
+              ? d.sal1_tol_breakdown
+              : null,
         })
       })
     } catch (err) {
@@ -1284,13 +1306,14 @@ export default function CaseWizardV2() {
   // Derivazione chiusa avvio/durata/termine (nessun overwrite automatico):
   // su blur, se avvio+durata e termine vuoto → propone termine; se
   // avvio+termine e durata vuota → propone durata; se tutti e tre incoerenti
-  // → solo warning inline, i valori utente restano. Prefill-if-empty V1:
-  // base ← stipula, confronto ← termine (fallback avvio).
+  // → solo warning inline, i valori utente restano. Prefill-if-empty:
+  // base ← data provvedimento di aggiudicazione (Art. 4 c. 2 / Art. 12 c. 1),
+  // confronto ← termine (fallback avvio).
   const handleContractDateBlur = () => {
     const d = dataRef.current
     const next = { ...d }
-    if (!next.base_period && next.stipulation_date.length >= 7) {
-      next.base_period = `${next.stipulation_date.slice(0, 7)}-01`
+    if (!next.base_period && next.award_date.length >= 7) {
+      next.base_period = `${next.award_date.slice(0, 7)}-01`
     }
     if (next.execution_start_date && next.duration_months != null && !next.contract_end_date) {
       const t = addMonthsToDateStr(next.execution_start_date, next.duration_months)
@@ -1299,7 +1322,7 @@ export default function CaseWizardV2() {
       const m = diffMonthsFloor(next.execution_start_date, next.contract_end_date)
       if (m != null) next.duration_months = m
     }
-    if (!next.comparison_period) {
+    if (next.contract_type !== 'works' && !next.comparison_period) {
       if (next.contract_end_date.length >= 7) {
         next.comparison_period = `${next.contract_end_date.slice(0, 7)}-01`
       } else if (next.execution_start_date.length >= 7) {
@@ -1623,18 +1646,19 @@ export default function CaseWizardV2() {
   // nelle serie selezionate o vengono soddisfatti per fallback.
   const fetchPeriodCoverage = useCallback(async (mappingsOverride?: Record<string, CpvMapping>) => {
     if (currentStep !== 4) return
-    if (!data.base_period || !data.comparison_period) {
+    const isWorks = data.contract_type === 'works'
+    if (!data.base_period || (!isWorks && !data.comparison_period)) {
       setPeriodCoverage(null)
       return
     }
     const currentMappings = mappingsOverride || mappings
     const series: Record<string, number> = {}
-    if (data.contract_type === 'works' && data.works_pre_tol) {
+    if (isWorks && data.works_pre_tol) {
       setResolvedTolSeries([])
       for (const e of getPreTolEntries(data.indices_config)) {
         series[e.seriesId] = e.weight
       }
-    } else if (data.contract_type === 'works' && !data.works_pre_tol && (data.tol_selections?.length ?? 0) > 0) {
+    } else if (isWorks && !data.works_pre_tol && (data.tol_selections?.length ?? 0) > 0) {
       const resolved = await resolveTolSeriesIds(data.tol_selections!)
       if (!isMountedRef.current) return
       setResolvedTolSeries(resolved)
@@ -1647,9 +1671,11 @@ export default function CaseWizardV2() {
     for (const sel of data.cpv_selections) {
       const m = currentMappings[sel.cpv_code]
       if (!m) continue
-      for (const a of m.associations) {
-        if (a.series_id && !(a.series_id in series)) {
-          series[a.series_id] = m.weights[a.series_id] ?? 0
+      if (!m.overrideArt11_5) {
+        for (const a of m.associations) {
+          if (a.series_id && !(a.series_id in series)) {
+            series[a.series_id] = m.weights[a.series_id] ?? 0
+          }
         }
       }
       if (m.manualSingle && !(m.manualSingle in series)) {
@@ -1662,12 +1688,15 @@ export default function CaseWizardV2() {
       return
     }
     // PPS quarterly: backend atteso Q-start, UI resta mensile — normalizza solo il payload se almeno un CPV è PPS
-    const hasPpsQuarterly = data.cpv_selections.some(sel => {
+    const hasPpsQuarterly = !isWorks && data.cpv_selections.some(sel => {
       const m = currentMappings[sel.cpv_code]
       return !!m?.associations.some(a => a.index_type === 'PPS' && !!a.series_id)
     })
     const payloadBase = hasPpsQuarterly ? normalizeToQuarterStart(data.base_period) : data.base_period
-    const payloadComparison = hasPpsQuarterly ? normalizeToQuarterStart(data.comparison_period) : data.comparison_period
+    const hasWorksSal1 = isWorks && data.sal1_enabled && !!data.sal1_period_start && !!data.sal1_period_end
+    const payloadComparison = isWorks
+      ? (hasWorksSal1 ? data.sal1_period_end! : null)
+      : (hasPpsQuarterly ? normalizeToQuarterStart(data.comparison_period) : data.comparison_period)
     setCoverageLoading(true)
     try {
       const res = await fetch('/api/v1/calculation/v2/coverage', {
@@ -1677,6 +1706,12 @@ export default function CaseWizardV2() {
           components: series,
           base_period: payloadBase,
           comparison_period: payloadComparison,
+          ...(hasWorksSal1
+            ? {
+                sal_period_start: data.sal1_period_start,
+                sal_period_end: data.sal1_period_end,
+              }
+            : {}),
         }),
       })
       if (!res.ok) {
@@ -1700,7 +1735,7 @@ export default function CaseWizardV2() {
     } finally {
       setCoverageLoading(false)
     }
-  }, [currentStep, mappings, data.base_period, data.comparison_period, data.cpv_selections, data.contract_type, data.works_pre_tol, data.indices_config, data.tol_selections, resolveTolSeriesIds])
+  }, [currentStep, mappings, data.base_period, data.comparison_period, data.cpv_selections, data.contract_type, data.works_pre_tol, data.indices_config, data.tol_selections, data.sal1_enabled, data.sal1_period_start, data.sal1_period_end, resolveTolSeriesIds])
 
   useEffect(() => {
     void fetchPeriodCoverage()
@@ -1863,6 +1898,22 @@ export default function CaseWizardV2() {
     })
   }
 
+  const setOverrideArt11_5 = (cpv: string, enabled: boolean) => {
+    setMappings(prev => {
+      const m = prev[cpv]
+      if (!m) return prev
+      const usableFirst = m.associations.find(a => a.series_id)?.series_id ?? null
+      return {
+        ...prev,
+        [cpv]: {
+          ...m,
+          overrideArt11_5: enabled,
+          manualSingle: enabled ? null : (m.table_class === 'D1' ? usableFirst : null),
+        },
+      }
+    })
+  }
+
   const setWeight = (cpv: string, seriesId: string, weight: number) => {
     setMappings(prev => {
       const m = prev[cpv]
@@ -1930,6 +1981,14 @@ export default function CaseWizardV2() {
         issues.push(`CPV ${sel.cpv_code}: mapping non caricato`)
         continue
       }
+      if (m.overrideArt11_5) {
+        if (!m.manualSingle) {
+          issues.push(`CPV ${sel.cpv_code}: selezionare un indice alternativo (Art. 11, c. 5)`)
+        } else if (periodCoverage && periodCoverage[m.manualSingle]?.missing) {
+          issues.push(`CPV ${sel.cpv_code}: ${m.manualSingle} senza dati nei periodi richiesti (base ${data.base_period || '?'} → confronto ${data.comparison_period || '?'})`)
+        }
+        continue
+      }
       if (m.table_class === null) {
         if (!m.manualSingle) {
           issues.push(`CPV ${sel.cpv_code}: selezionare manualmente un indice (Art. 11.4)`)
@@ -1959,11 +2018,18 @@ export default function CaseWizardV2() {
       // Copertura periodi: serie senza alcuna osservazione definitiva nei
       // periodi richiesti → il calcolo fallirebbe.
       if (periodCoverage) {
-        for (const a of m.associations) {
-          if (!a.series_id) continue
-          const cov = periodCoverage[a.series_id]
+        if (m.mode === 'single' && m.manualSingle) {
+          const cov = periodCoverage[m.manualSingle]
           if (cov && cov.missing) {
-            issues.push(`CPV ${sel.cpv_code}: ${a.series_id} senza dati nei periodi richiesti (base ${data.base_period || '?'} → confronto ${data.comparison_period || '?'})`)
+            issues.push(`CPV ${sel.cpv_code}: ${m.manualSingle} senza dati nei periodi richiesti (base ${data.base_period || '?'} → confronto ${data.comparison_period || '?'})`)
+          }
+        } else {
+          for (const a of m.associations) {
+            if (!a.series_id) continue
+            const cov = periodCoverage[a.series_id]
+            if (cov && cov.missing) {
+              issues.push(`CPV ${sel.cpv_code}: ${a.series_id} senza dati nei periodi richiesti (base ${data.base_period || '?'} → confronto ${data.comparison_period || '?'})`)
+            }
           }
         }
       }
@@ -1974,7 +2040,7 @@ export default function CaseWizardV2() {
   const buildIndicesConfig = (sel: CpvSelection): IndicesConfig | null => {
     const mapping = mappings[sel.cpv_code]
     if (!mapping) return null
-    if (mapping.table_class === null || mapping.mode === 'single') {
+    if (mapping.overrideArt11_5 || mapping.table_class === null || mapping.mode === 'single') {
       return mapping.manualSingle ? { type: 'single', single_series_id: mapping.manualSingle } : null
     }
     return { type: 'composite', method: 'weighted_variations', components: { ...mapping.weights } }
@@ -2001,61 +2067,154 @@ export default function CaseWizardV2() {
     const calcComparisonPeriod = hasPpsQuarterlyForCalc ? normalizeToQuarterStart(data.comparison_period) : data.comparison_period
 
     try {
+      if (data.contract_type === 'works') {
+        // Flusso Lavori multi-SAL (Tabella B All. II.2-bis, TOL o Pre-TOL):
+        // salva la configurazione base 100 al passo 5, crea/aggiorna eventuale 1ª SAL opzionale
+        // e apre il Report con pannello multi-SAL.
+        if (data.works_pre_tol && getPreTolEntries(data.indices_config).length > 0) {
+          const preTolEntries = getPreTolEntries(data.indices_config)
+          const preTolTotal = preTolEntries.reduce((s, e) => s + e.weight, 0)
+          if (Math.abs(preTolTotal - 100) > 0.01) {
+            throw new Error(`I pesi degli indici Pre-TOL devono sommarsi a 100% (attuale: ${formatItPercent(preTolTotal, { maxDecimals: 2 })})`)
+          }
+          calcIndicesConfig = buildPreTolIndicesConfig(preTolEntries)!
+        } else if (data.tol_selections && data.tol_selections.length > 0) {
+          const resolved = await resolveTolSeriesIds(data.tol_selections)
+          if (resolved.length > 1) {
+            const components: Record<string, number> = {}
+            resolved.forEach(r => { components[r.seriesId] = r.weight })
+            calcIndicesConfig = { type: 'composite', components }
+          } else if (resolved.length === 1) {
+            calcIndicesConfig = { type: 'single', single_series_id: resolved[0].seriesId }
+          }
+        }
+        if (!calcIndicesConfig) {
+          throw new Error('Impossibile determinare gli indici: nessuna classificazione lavori selezionata')
+        }
+        setData(prev => ({ ...prev, indices_config: calcIndicesConfig!, result: null }))
+
+        let targetSalId: string | undefined
+        if (id) {
+          const saveRes = await fetch(`/api/v1/cases/${id}/wizard-v2`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              current_step: 5,
+              contract_type: data.contract_type,
+              is_duration_contract: data.is_duration_contract,
+              instant_execution: data.instant_execution,
+              stipulation_date: data.stipulation_date || null,
+              award_date: data.award_date || null,
+              procedure_start_date: data.procedure_start_date || null,
+              execution_start_date: data.execution_start_date || null,
+              contract_end_date: data.contract_end_date || null,
+              duration_months: data.duration_months,
+              tol_selections: data.tol_selections || [],
+              works_pre_tol: !!data.works_pre_tol,
+              works_calculation_method:
+                data.works_pre_tol ? 'tabella_b' : (data.works_calculation_method ?? 'tabella_b'),
+              tabella_c_motivation: data.tabella_c_motivation?.trim() || null,
+              pre_tol_threshold_override: data.pre_tol_threshold_override ?? null,
+              pre_tol_recognition_override: data.pre_tol_recognition_override ?? null,
+              cpv_code: null,
+              cpv_description: null,
+              cpv_selections: [],
+              ateco_selections: [],
+              amount: data.amount,
+              base_period: data.base_period || null,
+              comparison_period: null,
+              indices_config: calcIndicesConfig,
+              result: null,
+              recurrent_enabled: false,
+              recurrent_frequency: data.recurrent_frequency ?? 'annual',
+              averaging_mode: 'plurimensile_mean',
+              sal1_label: data.sal1_enabled ? (data.sal1_label?.trim() || null) : null,
+              sal1_period_start: data.sal1_enabled ? (data.sal1_period_start || null) : null,
+              sal1_period_end: data.sal1_enabled ? (data.sal1_period_end || null) : null,
+              sal1_amount: data.sal1_enabled ? (data.sal1_amount ?? null) : null,
+              sal1_tol_breakdown:
+                !data.works_pre_tol &&
+                data.works_calculation_method === 'tabella_c' &&
+                data.sal1_enabled &&
+                data.sal1_tol_breakdown
+                  ? data.sal1_tol_breakdown
+                  : null,
+            }),
+          })
+          if (!saveRes.ok) {
+            const errBody: unknown = await saveRes.json().catch(() => ({}))
+            const detail = isRecord(errBody) && typeof errBody['detail'] === 'string'
+              ? errBody['detail']
+              : 'Errore salvataggio configurazione lavori'
+            throw new Error(detail)
+          }
+
+          const existingRes = await fetch(`/api/v1/cases/${id}/works-sals`)
+          const existingJson = existingRes.ok ? await existingRes.json() : { sals: [] }
+          const existingSals: WorksSalItem[] = Array.isArray(existingJson?.sals) ? existingJson.sals : []
+          const sal1Existing = existingSals.find(s => s.sequence_no === 1 && s.status !== 'void')
+
+          if (data.sal1_enabled && data.sal1_period_start && data.sal1_period_end && (data.sal1_amount ?? 0) > 0) {
+            const projTols = (data.tol_selections || []).map(t => ({
+              code: t.code,
+              weight_percent: t.weight,
+            }))
+            const salPayload: Record<string, unknown> = {
+              label: (data.sal1_label || 'SAL #1').trim(),
+              period_start: data.sal1_period_start,
+              period_end: data.sal1_period_end,
+              amount: data.sal1_amount!,
+            }
+            if (!data.works_pre_tol && data.works_calculation_method === 'tabella_c') {
+              salPayload.tol_breakdown = syncBreakdownWithProjectTols(data.sal1_tol_breakdown, projTols)
+            }
+            if (!sal1Existing) {
+              const createRes = await fetch(`/api/v1/cases/${id}/works-sals`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(salPayload),
+              })
+              if (!createRes.ok) {
+                const errBody: unknown = await createRes.json().catch(() => ({}))
+                const detail = isRecord(errBody) && typeof errBody['detail'] === 'string'
+                  ? errBody['detail']
+                  : 'Errore creazione 1ª SAL'
+                throw new Error(detail)
+              }
+              const created = await createRes.json()
+              targetSalId = created?.sal?.id
+            } else if (sal1Existing.status !== 'approved') {
+              const patchRes = await fetch(`/api/v1/cases/${id}/works-sals/${sal1Existing.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(salPayload),
+              })
+              if (!patchRes.ok) {
+                const errBody: unknown = await patchRes.json().catch(() => ({}))
+                const detail = isRecord(errBody) && typeof errBody['detail'] === 'string'
+                  ? errBody['detail']
+                  : 'Errore aggiornamento 1ª SAL'
+                throw new Error(detail)
+              }
+              targetSalId = sal1Existing.id
+            } else {
+              targetSalId = sal1Existing.id
+            }
+          }
+
+          if (existingSals.some(s => s.status === 'planned' || s.status === 'waiting_data' || s.status === 'calculated')) {
+            await fetch(`/api/v1/cases/${id}/works-sals/recalculate-all`, { method: 'POST' })
+          }
+
+          await loadWorksSals(targetSalId)
+        }
+        skipNextStep5WorksFetchRef.current = true
+        setCurrentStep(5)
+        return
+      }
+
       let response: Response
-      if (data.contract_type === 'works' && data.works_pre_tol && getPreTolEntries(data.indices_config).length > 0) {
-        const preTolEntries = getPreTolEntries(data.indices_config)
-        const preTolTotal = preTolEntries.reduce((s, e) => s + e.weight, 0)
-        if (Math.abs(preTolTotal - 100) > 0.01) {
-          throw new Error(`I pesi degli indici Pre-TOL devono sommarsi a 100% (attuale: ${formatItPercent(preTolTotal, { maxDecimals: 2 })})`)
-        }
-        const normalizedConfig = buildPreTolIndicesConfig(preTolEntries)!
-        calcIndicesConfig = normalizedConfig
-        const preTolRegime = resolveWorksPreTolRegime(data.base_period)
-        response = await fetch('/api/v1/calculation/v2/calculate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contract_type: data.contract_type,
-            amount: data.amount,
-            base_period: data.base_period,
-            comparison_period: data.comparison_period,
-            indices_config: normalizedConfig,
-            works_pre_tol: true,
-            reference_date: data.base_period || null,
-            threshold_percent_override: preTolRegime.regime === 'dlgs_50_2016'
-              ? (data.pre_tol_threshold_override ?? preTolRegime.defaultThreshold)
-              : null,
-            recognition_rate_percent_override: preTolRegime.regime === 'dlgs_50_2016'
-              ? (data.pre_tol_recognition_override ?? preTolRegime.defaultRecognition)
-              : null,
-            averaging_mode: data.averaging_mode ?? 'point',
-          }),
-        })
-      } else if (data.contract_type === 'works' && data.tol_selections && data.tol_selections.length > 0) {
-        // Flusso TOL invariato (composite weighted_values, default)
-        const resolved = await resolveTolSeriesIds(data.tol_selections)
-        let indicesConfig: IndicesConfig
-        if (resolved.length > 1) {
-          const components: Record<string, number> = {}
-          resolved.forEach(r => { components[r.seriesId] = r.weight })
-          indicesConfig = { type: 'composite', components }
-        } else {
-          indicesConfig = { type: 'single', single_series_id: resolved[0].seriesId }
-        }
-        calcIndicesConfig = indicesConfig
-        response = await fetch('/api/v1/calculation/v2/calculate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contract_type: data.contract_type,
-            amount: data.amount,
-            base_period: data.base_period,
-            comparison_period: data.comparison_period,
-            indices_config: indicesConfig,
-            averaging_mode: data.averaging_mode ?? 'point',
-          }),
-        })
-      } else if (data.cpv_selections.length > 0) {
+      if (data.cpv_selections.length > 0) {
         const issues = mappingIssues()
         if (issues.length > 0) {
           throw new Error(issues.join('\n'))
@@ -2101,6 +2260,7 @@ export default function CaseWizardV2() {
               comparison_period: calcComparisonPeriod,
               components,
               averaging_mode: data.averaging_mode ?? 'point',
+              apply_only_exceeding_components: data.apply_only_exceeding_components === true,
             }),
           })
         }
@@ -2145,6 +2305,8 @@ export default function CaseWizardV2() {
             is_duration_contract: data.is_duration_contract,
             instant_execution: data.instant_execution,
             stipulation_date: data.stipulation_date || null,
+            award_date: data.award_date || null,
+            procedure_start_date: data.procedure_start_date || null,
             execution_start_date: data.execution_start_date || null,
             contract_end_date: data.contract_end_date || null,
             duration_months: data.duration_months,
@@ -2155,6 +2317,7 @@ export default function CaseWizardV2() {
             cpv_code: data.cpv_selections[0]?.cpv_code || null,
             cpv_description: data.cpv_selections[0]?.description || null,
             cpv_selections: data.cpv_selections,
+            cpv_override_reasons: data.cpv_override_reasons || null,
             ateco_selections: data.ateco_selections,
             amount: data.amount,
             base_period: data.base_period || null,
@@ -2164,6 +2327,7 @@ export default function CaseWizardV2() {
             recurrent_enabled: data.recurrent_enabled ?? false,
             recurrent_frequency: data.recurrent_frequency ?? 'annual',
             averaging_mode: data.averaging_mode ?? 'point',
+            apply_only_exceeding_components: data.apply_only_exceeding_components === true,
           })
         })
       }
@@ -2243,11 +2407,39 @@ export default function CaseWizardV2() {
     }
   }
 
-  const loadReport = async (calcResult?: unknown) => {
+  const loadWorksSals = async (preferredSalId?: string) => {
+    if (!id) return
+    try {
+      const res = await fetch(`/api/v1/cases/${id}/works-sals`)
+      if (!res.ok) return
+      const json = await res.json()
+      const list: WorksSalItem[] = Array.isArray(json?.sals) ? json.sals : []
+      setWorksSals(list)
+      setWorksSalSummary(json?.summary || null)
+      const desired = preferredSalId || selectedSalId
+      const validDesired = desired && list.some(s => s.id === desired) ? desired : ''
+      const fallback =
+        list.find(s => s.status !== 'void' && (s.status === 'calculated' || s.status === 'approved'))?.id
+        || list.find(s => s.status !== 'void')?.id
+        || list[0]?.id
+        || ''
+      const activeId = validDesired || fallback
+      setSelectedSalId(activeId)
+      await loadReport(undefined, activeId || undefined)
+    } catch (e) {
+      console.warn('Caricamento SAL lavori fallito', e)
+    }
+  }
+
+  const loadReport = async (calcResult?: unknown, salIdOverride?: string) => {
     if (!id) return
     const d = dataRef.current
     try {
-      const response = await fetch(`/api/v1/report/v2/cases/${id}`)
+      const effSalId = salIdOverride ?? (d.contract_type === 'works' ? selectedSalId : '')
+      const url = effSalId
+        ? `/api/v1/report/v2/cases/${id}?sal_id=${encodeURIComponent(effSalId)}`
+        : `/api/v1/report/v2/cases/${id}`
+      const response = await fetch(url)
       if (!response.ok) throw new Error('Errore caricamento report')
       const body: unknown = await response.json()
       // Il backend genera il report: forma nota, cast al tipo del componente.
@@ -2256,6 +2448,13 @@ export default function CaseWizardV2() {
         return
       }
       const report = body as unknown as ReportViewProps  // forma nota dal backend
+      const isWorksSalReport =
+        d.contract_type === 'works'
+        || report.sections.some(sec => isRecord(sec.data) && (sec.data['works_sal_mode'] === true || sec.data['legacy_works_single_result'] === true))
+      if (isWorksSalReport) {
+        setReportData(report)
+        return
+      }
       const effectiveRaw = isRecord(calcResult) ? calcResult as unknown as CalcResultLike : (d.result as unknown as CalcResultLike | null)
       // Normalizza multi-componente (overall_*) come fa il backend per RevisionResult
       let effective: any = effectiveRaw
@@ -2320,6 +2519,27 @@ export default function CaseWizardV2() {
         }
         return data.cpv_selections.length > 0
       case 3:
+        if (data.contract_type === 'works') {
+          if (!(data.amount > 0 && data.base_period !== '')) return false
+          if (data.sal1_enabled) {
+            const basicOk = (
+              (data.sal1_amount ?? 0) > 0
+              && Boolean(data.sal1_period_start)
+              && Boolean(data.sal1_period_end)
+              && (data.sal1_period_start as string) <= (data.sal1_period_end as string)
+            )
+            if (!basicOk) return false
+            if (!data.works_pre_tol && data.works_calculation_method === 'tabella_c') {
+              const projTols = (data.tol_selections || []).map(t => ({
+                code: t.code,
+                weight_percent: t.weight,
+              }))
+              return isTolBreakdownValid(data.sal1_tol_breakdown, projTols)
+            }
+            return true
+          }
+          return true
+        }
         return data.amount > 0 && data.base_period !== '' && data.comparison_period !== ''
           && data.base_period <= data.comparison_period
       case 4:
@@ -2364,7 +2584,11 @@ export default function CaseWizardV2() {
     if (cov.missing) {
       return (
         <span style={{ color: 'var(--color-text-error)', display: 'block', fontSize: 12, marginTop: 6, lineHeight: 1.5 }}>
-          <span>Nessun dato definitivo nei periodi richiesti: il calcolo fallirebbe per questa serie.</span>
+          <span>
+            {data.contract_type === 'works'
+              ? 'Nessun dato definitivo nei periodi richiesti per questa serie: potrai comunque aprire il Report e registrare/ricalcolare le SAL dopo aver aggiornato i dati.'
+              : 'Nessun dato definitivo nei periodi richiesti: il calcolo fallirebbe per questa serie.'}
+          </span>
           {cov.saved_query ? (
             <>
               <button
@@ -2471,13 +2695,26 @@ export default function CaseWizardV2() {
     if (!cov.base.exact) {
       notes.push(`periodo base ${cov.base.requested}: non registrato${cov.base.missing_months?.length ? ` (${fmtCovMonths(cov.base.missing_months)})` : ''} — usata osservazione ${cov.base.used}`)
     }
-    if (!cov.comparison.exact) {
+    if (cov.sal_window) {
+      if (!cov.sal_window.satisfied) {
+        const miss = cov.sal_window.missing_periods.length > 0
+          ? `; mancanti: ${cov.sal_window.missing_periods.join(', ')}`
+          : ''
+        notes.push(
+          `finestra 1ª SAL (${cov.sal_window.requested_start.slice(0, 7)} → ${cov.sal_window.requested_end.slice(0, 7)}): ${cov.sal_window.present_count}/${cov.sal_window.expected_count} mesi definitivi disponibili${miss}`,
+        )
+      }
+    } else if (!cov.comparison.exact) {
       notes.push(`periodo confronto ${cov.comparison.requested}: non registrato${cov.comparison.missing_months?.length ? ` (${fmtCovMonths(cov.comparison.missing_months)})` : ''} — usata osservazione ${cov.comparison.used}`)
     }
     if (notes.length === 0) {
       return (
         <span style={{ color: 'var(--color-text-success)', display: 'block', fontSize: 12, marginTop: 2 }}>
-          Periodi richiesti soddisfatti (osservazioni definitive).
+          {data.contract_type === 'works'
+            ? (cov.sal_window
+                ? 'Base 100 e finestra 1ª SAL soddisfatti (osservazioni definitive).'
+                : 'Mese di aggiudicazione (Base 100) disponibile con osservazione definitiva.')
+            : 'Periodi richiesti soddisfatti (osservazioni definitive).'}
         </span>
       )
     }
@@ -2639,6 +2876,64 @@ export default function CaseWizardV2() {
     )
   }
 
+  const renderManualCatalogSearch = (cpvCode: string, mapping: CpvMapping) => {
+    const s = indexSearch[cpvCode]
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input
+            type="text"
+            value={s?.q || ''}
+            onChange={e => {
+              const q = e.target.value
+              setIndexSearch(prev => ({ ...prev, [cpvCode]: { q, results: prev[cpvCode]?.results || [], searching: false } }))
+            }}
+            onKeyDown={e => { if (e.key === 'Enter') void searchIndices(cpvCode) }}
+            placeholder="Cerca indice ISTAT nel catalogo (es. alimentari, pulizie, 0111)…"
+            style={{
+              flex: 1, minWidth: 0, padding: '8px 12px', borderRadius: 6,
+              border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
+              color: 'var(--color-text-primary)', fontSize: 13,
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => void searchIndices(cpvCode)}
+            style={{
+              padding: '6px 12px', borderRadius: 6, border: '1px solid var(--color-border)',
+              background: 'var(--color-bg-card)', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap',
+            }}
+          >
+            Cerca
+          </button>
+        </div>
+        {s?.searching && (
+          <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>Ricerca indici…</div>
+        )}
+        {s && !s.searching && s.q.trim() !== '' && s.results.length === 0 && (
+          <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>Nessun indice trovato: provare un altro termine.</div>
+        )}
+        {s && s.results.length > 0 && (
+          <select
+            value={mapping.manualSingle || ''}
+            onChange={e => setManualSingle(cpvCode, e.target.value || null)}
+            style={{
+              width: '100%', padding: '8px 12px', borderRadius: 6,
+              border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
+              color: 'var(--color-text-primary)', fontSize: 13,
+            }}
+          >
+            <option value="">— Seleziona indice —</option>
+            {s.results.map(r => (
+              <option key={r.id} value={r.id}>{r.ecoicop_label ? `${r.name || r.id} — ${r.ecoicop_label}` : (r.ateco_label ? `${r.name || r.id} — ${r.ateco_label}` : (r.name || r.id))}</option>
+            ))}
+          </select>
+        )}
+        {mapping.manualSingle && coverageNote(mapping.manualSingle)}
+      </div>
+    )
+  }
+
   const renderMappingForCpv = (sel: CpvSelection) => {
     const mapping = mappings[sel.cpv_code]
     if (mappingLoading && !mapping) {
@@ -2649,64 +2944,15 @@ export default function CaseWizardV2() {
     }
 
     if (mapping.childrenOnly) {
-      const s = indexSearch[sel.cpv_code]
       return (
         <div>
           <div style={{
             padding: '10px 12px', background: 'var(--color-bg-warning)',
             color: 'var(--color-text-warning)', borderRadius: 8, fontSize: 13, marginBottom: 10,
           }}>
-            CPV di raggruppamento Tabella D ("Si vedano CPV di maggior dettaglio"): nessun indice automatico. Indicare un CPV di maggior dettaglio, oppure cercare e scegliere manualmente l'indice.
+            CPV di raggruppamento Tabella D ("Si vedano CPV di maggior dettaglio"): nessun indice automatico. Indicare un CPV di maggior dettaglio, oppure cercare e scegliere manualmente l&apos;indice.
           </div>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-            <input
-              type="text"
-              value={s?.q || ''}
-              onChange={e => {
-                const q = e.target.value
-                setIndexSearch(prev => ({ ...prev, [sel.cpv_code]: { q, results: prev[sel.cpv_code]?.results || [], searching: false } }))
-              }}
-              onKeyDown={e => { if (e.key === 'Enter') void searchIndices(sel.cpv_code) }}
-              placeholder="Cerca indice ISTAT (es. alimentari, 0111)…"
-              style={{
-                flex: 1, minWidth: 0, padding: '8px 12px', borderRadius: 6,
-                border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
-                color: 'var(--color-text-primary)', fontSize: 13,
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => void searchIndices(sel.cpv_code)}
-              style={{
-                padding: '6px 12px', borderRadius: 6, border: '1px solid var(--color-border)',
-                background: 'var(--color-bg-card)', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap',
-              }}
-            >
-              Cerca
-            </button>
-          </div>
-          {s?.searching && (
-            <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>Ricerca indici…</div>
-          )}
-          {s && !s.searching && s.q.trim() !== '' && s.results.length === 0 && (
-            <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>Nessun indice trovato: provare un altro termine.</div>
-          )}
-          {s && s.results.length > 0 && (
-            <select
-              value={mapping.manualSingle || ''}
-              onChange={e => setManualSingle(sel.cpv_code, e.target.value || null)}
-              style={{
-                width: '100%', padding: '8px 12px', borderRadius: 6,
-                border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
-                color: 'var(--color-text-primary)', fontSize: 13,
-              }}
-            >
-              <option value="">— Seleziona indice —</option>
-              {s.results.map(r => (
-                <option key={r.id} value={r.id}>{r.ecoicop_label ? `${r.name || r.id} — ${r.ecoicop_label}` : (r.ateco_label ? `${r.name || r.id} — ${r.ateco_label}` : (r.name || r.id))}</option>
-              ))}
-            </select>
-          )}
+          {renderManualCatalogSearch(sel.cpv_code, mapping)}
         </div>
       )
     }
@@ -2718,104 +2964,145 @@ export default function CaseWizardV2() {
             padding: '10px 12px', background: 'var(--color-bg-warning)',
             color: 'var(--color-text-warning)', borderRadius: 8, fontSize: 13, marginBottom: 10,
           }}>
-            Il CPV non è elencato in Tabella D: selezione manuale dell'indice (Art. 11.4, Allegato II.2-bis).
+            Il CPV non è elencato in Tabella D: selezione manuale dell&apos;indice (Art. 11, c. 4, Allegato II.2-bis).
           </div>
-          <button
-            type="button"
-            onClick={() => loadFamilyCandidates(sel.cpv_code)}
-            style={{
-              padding: '6px 12px', borderRadius: 6, border: '1px solid var(--color-border)',
-              background: 'var(--color-bg-card)', cursor: 'pointer', fontSize: 13, marginBottom: 8,
-            }}
-          >
-            Carica indici suggeriti
-          </button>
-          {mapping.familyCandidates.length > 0 && (
-            <select
-              value={mapping.manualSingle || ''}
-              onChange={e => setManualSingle(sel.cpv_code, e.target.value || null)}
-              style={{
-                width: '100%', padding: '8px 12px', borderRadius: 6,
-                border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
-                color: 'var(--color-text-primary)', fontSize: 13,
-              }}
-            >
-              <option value="">— Seleziona indice —</option>
-              {mapping.familyCandidates.map((s, i) => (
-                <option key={s.id} value={s.id}>{s.name || s.id}</option>
-              ))}
-            </select>
-          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <button
+                type="button"
+                onClick={() => loadFamilyCandidates(sel.cpv_code)}
+                style={{
+                  padding: '6px 12px', borderRadius: 6, border: '1px solid var(--color-border)',
+                  background: 'var(--color-bg-card)', cursor: 'pointer', fontSize: 13, marginBottom: 8,
+                }}
+              >
+                Carica indici suggeriti
+              </button>
+              {mapping.familyCandidates.length > 0 && (
+                <select
+                  value={mapping.manualSingle || ''}
+                  onChange={e => setManualSingle(sel.cpv_code, e.target.value || null)}
+                  style={{
+                    width: '100%', padding: '8px 12px', borderRadius: 6,
+                    border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
+                    color: 'var(--color-text-primary)', fontSize: 13,
+                  }}
+                >
+                  <option value="">— Seleziona indice —</option>
+                  {mapping.familyCandidates.map(opt => (
+                    <option key={opt.id} value={opt.id}>{opt.name || opt.id}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Oppure cerca direttamente nel catalogo ISTAT:</div>
+            {renderManualCatalogSearch(sel.cpv_code, mapping)}
+          </div>
         </div>
       )
     }
 
     return (
       <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <span style={{
-            padding: '2px 10px', borderRadius: 12, fontSize: 12, fontWeight: 700,
-            background: 'var(--color-primary)', color: 'var(--color-primary-text)',
-          }}>
-            Tabella {mapping.table_class}
-          </span>
-          {mapping.resolved_cpv_code && mapping.resolved_cpv_code !== sel.cpv_code && (
-            <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-              risolto da {mapping.resolved_cpv_code} (Art. 11.2d)
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{
+              padding: '2px 10px', borderRadius: 12, fontSize: 12, fontWeight: 700,
+              background: 'var(--color-primary)', color: 'var(--color-primary-text)',
+            }}>
+              Tabella {mapping.table_class}
             </span>
-          )}
+            {mapping.resolved_cpv_code && mapping.resolved_cpv_code !== sel.cpv_code && (
+              <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
+                risolto da {mapping.resolved_cpv_code} (Art. 11.2d)
+              </span>
+            )}
+          </div>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--color-text-muted)', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={!!mapping.overrideArt11_5}
+              onChange={e => setOverrideArt11_5(sel.cpv_code, e.target.checked)}
+            />
+            Deroga motivata (Art. 11, c. 5)
+          </label>
         </div>
 
-        {mapping.table_class === 'D1' && mapping.associations.map((a, i) => (
-          <label key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '4px 0' }}>
-            <input
-              type="radio"
-              name={`cpv-single-${sel.cpv_code}`}
-              checked={mapping.manualSingle === a.series_id}
-              onChange={() => setManualSingle(sel.cpv_code, a.series_id)}
-            />
-            <span>
-              <strong>{a.index_type}</strong> [{a.ateco_code}] {a.description}
-              {a.series_id && <span style={{ color: 'var(--color-text-muted)', marginLeft: 6 }}>({a.series_id})</span>}
-              {!a.available && <span style={{ color: 'var(--color-text-warning)', marginLeft: 6 }}>— dati non disponibili</span>}
-              {coverageNote(a.series_id)}
-            </span>
-          </label>
-        ))}
-
-        {mapping.table_class === 'D2' && (
-          <div>
-            <div style={{ display: 'flex', gap: 16, marginBottom: 8, fontSize: 13 }}>
-              <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <input type="radio" checked={mapping.mode === 'single'} onChange={() => setMode(sel.cpv_code, 'single')} />
-                Indice singolo
-              </label>
-              <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <input type="radio" checked={mapping.mode === 'weighted'} onChange={() => setMode(sel.cpv_code, 'weighted')} />
-                Ponderazione
-              </label>
+        {mapping.overrideArt11_5 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', borderRadius: 8, background: 'var(--color-bg-muted)', border: '1px solid var(--color-border-light)' }}>
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+              <strong>Art. 11, c. 5:</strong> usa un indice ISTAT diverso da quello di Tabella D se previsto e motivato nei documenti iniziali di gara.
             </div>
-            {mapping.mode === 'single' ? (
-              <select
-                value={mapping.manualSingle || ''}
-                onChange={e => setManualSingle(sel.cpv_code, e.target.value || null)}
-                style={{
-                  width: '100%', padding: '8px 12px', borderRadius: 6,
-                  border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
-                  color: 'var(--color-text-primary)', fontSize: 13,
-                }}
-              >
-                <option value="">— Seleziona indice —</option>
-                {mapping.associations.filter(a => a.series_id).map((a, i) => (
-                  <option key={i} value={a.series_id as string}>{a.index_type} [{a.ateco_code}] {a.description}</option>
-                ))}
-              </select>
-            ) : renderWeights(mapping, sel)}
-            {mapping.mode === 'single' && coverageNote(mapping.manualSingle)}
+            {renderManualCatalogSearch(sel.cpv_code, mapping)}
+            <input
+              type="text"
+              value={data.cpv_override_reasons?.[sel.cpv_code] || ''}
+              onChange={e => setData(prev => ({
+                ...prev,
+                cpv_override_reasons: { ...(prev.cpv_override_reasons || {}), [sel.cpv_code]: e.target.value },
+              }))}
+              placeholder="Motivazione adozione indice alternativo nei documenti di gara (opzionale)"
+              style={{
+                width: '100%', padding: '7px 10px', borderRadius: 6, fontSize: 12.5,
+                border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
+                color: 'var(--color-text-primary)', boxSizing: 'border-box',
+              }}
+            />
           </div>
-        )}
+        ) : (
+          <>
+            {mapping.table_class === 'D1' && mapping.associations.map((a, i) => (
+              <label key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '4px 0' }}>
+                <input
+                  type="radio"
+                  name={`cpv-single-${sel.cpv_code}`}
+                  checked={mapping.manualSingle === a.series_id}
+                  onChange={() => setManualSingle(sel.cpv_code, a.series_id)}
+                />
+                <span>
+                  <strong>{a.index_type}</strong> [{a.ateco_code}] {a.description}
+                  {a.series_id && <span style={{ color: 'var(--color-text-muted)', marginLeft: 6 }}>({a.series_id})</span>}
+                  {!a.available && <span style={{ color: 'var(--color-text-warning)', marginLeft: 6 }}>— dati non disponibili</span>}
+                  {coverageNote(a.series_id)}
+                </span>
+              </label>
+            ))}
 
-        {mapping.table_class === 'D3' && renderWeights(mapping, sel)}
+            {mapping.table_class === 'D2' && (
+              <div>
+                <div style={{ display: 'flex', gap: 16, marginBottom: 8, fontSize: 13 }}>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="radio" checked={mapping.mode === 'single'} onChange={() => setMode(sel.cpv_code, 'single')} />
+                    Indice singolo
+                  </label>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="radio" checked={mapping.mode === 'weighted'} onChange={() => setMode(sel.cpv_code, 'weighted')} />
+                    Ponderazione
+                  </label>
+                </div>
+                {mapping.mode === 'single' ? (
+                  <select
+                    value={mapping.manualSingle || ''}
+                    onChange={e => setManualSingle(sel.cpv_code, e.target.value || null)}
+                    style={{
+                      width: '100%', padding: '8px 12px', borderRadius: 6,
+                      border: '1px solid var(--color-border)', background: 'var(--color-bg-input)',
+                      color: 'var(--color-text-primary)', fontSize: 13,
+                    }}
+                  >
+                    <option value="">— Seleziona indice —</option>
+                    {mapping.associations.filter(a => a.series_id).map((a, i) => (
+                      <option key={i} value={a.series_id as string}>{a.index_type} [{a.ateco_code}] {a.description}</option>
+                    ))}
+                  </select>
+                ) : renderWeights(mapping, sel)}
+                {mapping.mode === 'single' && coverageNote(mapping.manualSingle)}
+              </div>
+            )}
+
+            {mapping.table_class === 'D3' && renderWeights(mapping, sel)}
+          </>
+        )}
       </div>
     )
   }
@@ -2939,7 +3226,9 @@ export default function CaseWizardV2() {
             </div>
             {data.instant_execution === true && (
               <div style={{ padding: '10px 14px', borderRadius: 10, fontSize: 12.5, fontWeight: 600, lineHeight: 1.5, background: 'var(--color-bg-warning)', color: 'var(--color-text-warning)', border: '1px solid var(--color-border-warning)' }}>
-                La revisione prezzi potrebbe non essere applicabile secondo l’Allegato II.2-bis. Confermare per proseguire con motivazione.
+                {data.contract_type === 'works'
+                  ? 'Nota normativa (Art. 1, c. 2, All. II.2-bis): per i lavori la revisione prezzi si applica alle nuove costruzioni e manutenzioni ordinarie/straordinarie; il limite delle prestazioni istantanee riguarda servizi e forniture.'
+                  : 'Attenzione (Art. 1, c. 3, All. II.2-bis): nei contratti di servizi e forniture la revisione prezzi si applica esclusivamente ai contratti di durata, il cui oggetto non consiste in una prestazione ad esecuzione istantanea. Verificare l’applicabilità prima di proseguire.'}
               </div>
             )}
             <p style={{ margin: 0, fontSize: 12, color: 'var(--color-text-light)', lineHeight: 1.5 }}>
@@ -3001,6 +3290,7 @@ export default function CaseWizardV2() {
                       setData(prev => ({
                         ...prev,
                         works_pre_tol: checked,
+                        works_calculation_method: checked ? 'tabella_b' : (prev.works_calculation_method ?? 'tabella_b'),
                         tol_selections: checked ? [] : prev.tol_selections,
                         indices_config: checked ? prev.indices_config : undefined,
                       }))
@@ -3309,9 +3599,118 @@ export default function CaseWizardV2() {
                     )}
                   </div>
                   )
-                })() : (
-                  <TolSelector value={data.tol_selections || []} onChange={selections => setDataField('tol_selections', selections)} multiSelect={true} />
-                )}
+                })() : (() => {
+                  const hasApprovedSal = worksSals.some(s => s.status === 'approved')
+                  const method = data.works_calculation_method === 'tabella_c' ? 'tabella_c' : 'tabella_b'
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      <div
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: 12,
+                          border: '1px solid var(--color-border-light)',
+                          background: 'var(--color-bg-muted)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                            Metodologia di calcolo dei SAL revisionali (Art. 5, c. 4–5 Allegato II.2-bis)
+                          </span>
+                          {hasApprovedSal && (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', padding: '2px 8px', borderRadius: 999 }}>
+                              Bloccata (SAL approvate in corso)
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10 }}>
+                          {[
+                            {
+                              id: 'tabella_b' as const,
+                              title: 'Metodologia ordinaria — Tabella B',
+                              desc: 'Art. 5, c. 4: indice sintetico unico di progetto applicato a tutte le SAL (ammette espunzione TOL < 4%).',
+                            },
+                            {
+                              id: 'tabella_c' as const,
+                              title: 'Metodologia alternativa — Tabella C',
+                              desc: 'Art. 5, c. 5: doppio indice — indice di progetto IS (tutte le TOL, verifica attivazione ±3%) + indice specifico ISSAL per singolo SAL (netto sicurezza).',
+                            },
+                          ].map(opt => {
+                            const active = method === opt.id
+                            return (
+                              <label
+                                key={opt.id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'flex-start',
+                                  gap: 8,
+                                  padding: '10px 12px',
+                                  borderRadius: 10,
+                                  border: active ? '1.5px solid var(--color-primary)' : '1px solid var(--color-border)',
+                                  background: active ? 'var(--color-bg-info)' : 'var(--color-bg-card)',
+                                  cursor: hasApprovedSal ? 'not-allowed' : 'pointer',
+                                  opacity: hasApprovedSal && !active ? 0.65 : 1,
+                                }}
+                              >
+                                <input
+                                  type="radio"
+                                  name="works_calculation_method"
+                                  checked={active}
+                                  disabled={hasApprovedSal}
+                                  onChange={() => setDataField('works_calculation_method', opt.id)}
+                                  style={{ marginTop: 2, accentColor: 'var(--color-primary)' }}
+                                />
+                                <div>
+                                  <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                                    {opt.title}
+                                  </div>
+                                  <div style={{ fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.4, marginTop: 2 }}>
+                                    {opt.desc}
+                                  </div>
+                                </div>
+                              </label>
+                            )
+                          })}
+                        </div>
+                        {method === 'tabella_c' && (
+                          <div>
+                            <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
+                              Motivazione scelta Tabella C nella determina a contrarre (Art. 5, c. 5)
+                            </label>
+                            <input
+                              type="text"
+                              value={data.tabella_c_motivation ?? ''}
+                              disabled={hasApprovedSal}
+                              onChange={e => setDataField('tabella_c_motivation', e.target.value)}
+                              placeholder="es. Prevalenza di lavorazioni eterogenee eseguite in fasi temporali distinte (Det. a contrarre n. .../2026)"
+                              style={{
+                                width: '100%',
+                                padding: '8px 10px',
+                                borderRadius: 8,
+                                border: '1px solid var(--color-border)',
+                                background: 'var(--color-bg-input)',
+                                color: 'var(--color-text-primary)',
+                                fontSize: 12.5,
+                                boxSizing: 'border-box',
+                              }}
+                            />
+                            <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
+                              La metodologia alternativa deve essere prevista nei documenti di gara iniziali, motivata nella determina a contrarre e non è modificabile in esecuzione. I pesi TOL di progetto sotto indicati devono comprendere la quota PSC sicurezza ripartita (Tabella C, p. 1, lett. b–c).
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <TolSelector
+                        value={data.tol_selections || []}
+                        onChange={selections => setDataField('tol_selections', selections)}
+                        multiSelect={true}
+                        worksMethod={method}
+                      />
+                    </div>
+                  )
+                })()}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -3611,17 +4010,21 @@ export default function CaseWizardV2() {
                   margin: '14px 0 8px', fontSize: 26, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.15, color: 'var(--color-text-primary)',
                 }}
               >
-                Importo e periodi di riferimento
+                {data.contract_type === 'works' ? 'Importo lavori, base 100 e 1ª SAL' : 'Importo e periodi di riferimento'}
               </h2>
               <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5, color: 'var(--color-text-muted)', maxWidth: 580 }}>
-                Inserisci l’importo assoggettabile a revisione e i due mesi che delimitano il calcolo.
+                {data.contract_type === 'works'
+                  ? 'Inserisci l’importo contrattuale dei lavori e il mese di aggiudicazione che fissa gli indici a Base 100 (Tabella B, All. II.2-bis). Potrai aggiungere e calcolare le singole SAL direttamente dal Report oppure impostare subito la 1ª SAL.'
+                  : 'Inserisci l’importo assoggettabile a revisione e i due mesi che delimitano il calcolo.'}
               </p>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div>
                 <label style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
-                  Importo assoggettabile a revisione (€)
+                  {data.contract_type === 'works'
+                    ? 'Importo contrattuale lavori (€)'
+                    : 'Importo assoggettabile a revisione (€)'}
                 </label>
                 <input
                   type="number"
@@ -3639,13 +4042,29 @@ export default function CaseWizardV2() {
                   onBlur={e => { e.currentTarget.style.borderColor = 'var(--color-border)' }}
                 />
                 <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
-                  Solo la quota soggetta a revisione (al netto di oneri non rivalutabili).
+                  {data.contract_type === 'works'
+                    ? 'Importo complessivo dei lavori da contratto (comprensivo degli oneri di sicurezza e al lordo di eventuali recuperi/trattenute, ai prezzi di offerta — Tabella B, punto 2, lett. b); ciascun SAL riporterà poi il proprio importo maturato.'
+                    : 'Quota assoggettabile relativa alle prestazioni da eseguire dopo l’attivazione della clausola (Art. 3, c. 3 e Art. 12, c. 2).'}
                 </p>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                 <div>
+                  <label htmlFor="award-date" style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
+                    Data provvedimento di aggiudicazione
+                  </label>
+                  <DateField
+                    id="award-date"
+                    value={data.award_date}
+                    onChange={v => setDataField('award_date', v)}
+                    onBlur={handleContractDateBlur}
+                  />
+                  <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
+                    Propone il mese base (Art. 4 c. 2 / Art. 12 c. 1).
+                  </p>
+                </div>
+                <div>
                   <label htmlFor="stipulation-date" style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
-                    Data stipula
+                    Data stipula contratto
                   </label>
                   <DateField
                     id="stipulation-date"
@@ -3654,12 +4073,12 @@ export default function CaseWizardV2() {
                     onBlur={handleContractDateBlur}
                   />
                   <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
-                    Se vuota, il periodo base resta da compilare a mano.
+                    Dato anagrafico contrattuale (non altera il periodo base).
                   </p>
                 </div>
                 <div>
                   <label htmlFor="execution-start-date" style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
-                    Data emissione SAL
+                    {data.contract_type === 'works' ? 'Data avvio / consegna lavori' : 'Data emissione SAL'}
                   </label>
                   <DateField
                     id="execution-start-date"
@@ -3668,7 +4087,9 @@ export default function CaseWizardV2() {
                     onBlur={handleContractDateBlur}
                   />
                   <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
-                    Se vuota, il periodo di confronto resta da compilare a mano.
+                    {data.contract_type === 'works'
+                      ? 'Data del verbale di consegna / avvio lavori (opzionale).'
+                      : 'Se vuota, il periodo di confronto resta da compilare a mano.'}
                   </p>
                 </div>
                 <div>
@@ -3713,14 +4134,18 @@ export default function CaseWizardV2() {
 
               <div>
                 <label style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
-                  Periodo base — mese di aggiudicazione
+                  {data.contract_type === 'works'
+                    ? 'Periodo base — mese di aggiudicazione (Base 100)'
+                    : 'Periodo base — mese di aggiudicazione'}
                   <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: 'var(--color-text-light)', marginLeft: 6, fontSize: 11 }}>
                     (solo mese e anno)
                   </span>
                 </label>
                 <MonthYearPicker value={data.base_period} onChange={v => setDataField('base_period', v)} id="base-period" />
                 <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
-                  Seleziona dalle tendine mese e anno di aggiudicazione (es. <em>Luglio 2023</em>) — il giorno è sempre il 1º del mese.
+                  {data.contract_type === 'works'
+                    ? 'Mese di aggiudicazione della miglior offerta (mo) che fissa tutti gli indici a 100 (Tabella B, punti 2 e 3) — salvo scadenza del termine massimo ex Allegato I.3 in caso di proroga/sospensione.'
+                    : <>Seleziona dalle tendine il mese del provvedimento di aggiudicazione (Art. 12, c. 1) — salvo scadenza del termine massimo ex Allegato I.3 in caso di proroga/sospensione.</>}
                 </p>
                 {data.base_period && (
                   <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.4 }}>
@@ -3728,7 +4153,7 @@ export default function CaseWizardV2() {
                   </p>
                 )}
                 {data.contract_type === 'works' && data.works_pre_tol && (() => {
-                  const reg = resolveWorksPreTolRegime(data.base_period)
+                  const reg = resolveWorksPreTolRegime(data.procedure_start_date || data.base_period)
                   const isWarn = reg.regime === 'dlgs_50_2016'
                   return (
                     <div
@@ -3746,8 +4171,23 @@ export default function CaseWizardV2() {
                         gap: 8,
                       }}
                     >
+                      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                        <div style={{ minWidth: 210 }}>
+                          <label htmlFor="procedure-start-date" style={{ display: 'block', marginBottom: 4, fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>
+                            Data avvio procedura / bando (Art. 16)
+                          </label>
+                          <DateField
+                            id="procedure-start-date"
+                            value={data.procedure_start_date}
+                            onChange={v => setDataField('procedure_start_date', v)}
+                          />
+                        </div>
+                        <span style={{ fontSize: 11, opacity: 0.9, flex: 1 }}>
+                          Determina il regime transitorio (Art. 16, c. 1–2). Se vuota, usa il mese di aggiudicazione.
+                        </span>
+                      </div>
                       <div>
-                        <strong>Regime Lavori Pre-TOL (da data aggiudicazione):</strong> {reg.label}
+                        <strong>Regime Lavori Pre-TOL ({data.procedure_start_date ? 'da avvio procedura' : 'da aggiudicazione'}):</strong> {reg.label}
                         <div style={{ marginTop: 2 }}>{reg.detail}</div>
                       </div>
                       {isWarn && (
@@ -3797,86 +4237,233 @@ export default function CaseWizardV2() {
                 })()}
               </div>
 
-              <div>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
-                  Periodo di confronto — mese di rilevazione
-                  <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: 'var(--color-text-light)', marginLeft: 6, fontSize: 11 }}>
-                    (solo mese e anno)
-                  </span>
-                </label>
-                <MonthYearPicker value={data.comparison_period} onChange={v => setDataField('comparison_period', v)} id="comparison-period" />
-                <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
-                  Seleziona dalle tendine il mese di rilevazione corrente — deve essere successivo al periodo base. Se vuoto, viene proposto il mese del termine contratto (se manca, quello di avvio).
-                </p>
-                {data.comparison_period && (
-                  <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.4 }}>
-                    Selezionato: <strong style={{ color: 'var(--color-text-primary)', fontFamily: 'ui-monospace, monospace' }}>{data.comparison_period.slice(0, 7)}</strong>
+              {data.contract_type === 'works' ? (
+                <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 700, cursor: 'pointer', color: 'var(--color-text-primary)' }}>
+                    <input
+                      type="checkbox"
+                      checked={data.sal1_enabled === true}
+                      onChange={e => {
+                        const checked = e.target.checked
+                        setData(prev => ({
+                          ...prev,
+                          sal1_enabled: checked,
+                          sal1_label: checked && !prev.sal1_label ? 'SAL #1' : prev.sal1_label,
+                        }))
+                      }}
+                    />
+                    Inserisci subito la 1ª SAL (opzionale)
+                  </label>
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--color-text-muted)', lineHeight: 1.45 }}>
+                    Nei lavori ogni Stato di Avanzamento Lavori utilizza la media a Base 100 dei soli mesi ricadenti nel rispettivo periodo di lavorazione (Tabella B punti 3 e 6, oppure Tabella C con indice specifico SAL se scelta al Passo 2). Potrai inserire, modificare e approvare qualsiasi numero di SAL anche direttamente dalla scheda Report.
                   </p>
-                )}
-                {data.base_period && data.comparison_period && data.base_period > data.comparison_period && (
-                  <div
-                    style={{
-                      marginTop: 8, padding: '9px 12px', borderRadius: 10, fontSize: 12, fontWeight: 600,
-                      background: 'var(--color-bg-error)', color: 'var(--color-text-error)', border: '1px solid var(--color-border-error)',
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    Il periodo base deve precedere il confronto — con l’ordine inverso la variazione avrebbe segno invertito.
-                  </div>
-                )}
-              </div>
-
-              {/* Modalità SAL plurimensile (normalizzazione base 100 + media periodo) */}
-              <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
-                <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={data.averaging_mode === 'plurimensile_mean'}
-                    onChange={e => setDataField('averaging_mode', e.target.checked ? 'plurimensile_mean' : 'point')}
-                  />
-                  SAL plurimensile: normalizza primo indice a 100 e calcola media del periodo
-                </label>
-                <div style={{ marginTop: 6, fontSize: 12, color: 'var(--color-text-muted)' }}>
-                  Normalizza il valore dell&apos;indice al periodo base a 100, esprime i mesi successivi come delta da 100 e utilizza la media del periodo da base 100 al periodo di confronto (Allegato II.2-bis, Tabella B, punti 3 e 6).
+                  {data.sal1_enabled && (() => {
+                    const salMonths = countMonthsInclusive(data.sal1_period_start, data.sal1_period_end)
+                    const invalidRange = Boolean(
+                      data.sal1_period_start && data.sal1_period_end && data.sal1_period_start > data.sal1_period_end,
+                    )
+                    const beforeAward = Boolean(
+                      data.base_period && data.sal1_period_start && data.sal1_period_start < data.base_period,
+                    )
+                    const overContract = Boolean(
+                      (data.sal1_amount ?? 0) > 0 && data.amount > 0 && (data.sal1_amount ?? 0) > data.amount,
+                    )
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4, borderTop: '1px solid var(--color-border-light)' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                          <div>
+                            <label style={{ display: 'block', marginBottom: 4, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
+                              Etichetta SAL #1
+                            </label>
+                            <input
+                              type="text"
+                              value={data.sal1_label ?? ''}
+                              onChange={e => setDataField('sal1_label', e.target.value)}
+                              placeholder="es. SAL #1"
+                              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13.5, border: '1.5px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', marginBottom: 4, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
+                              Importo maturato SAL #1 (€)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              value={data.sal1_amount ?? ''}
+                              onChange={e => setDataField('sal1_amount', e.target.value === '' ? undefined : (parseFloat(e.target.value) || 0))}
+                              placeholder="es. 50 000,00"
+                              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13.5, border: '1.5px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                          <div>
+                            <label style={{ display: 'block', marginBottom: 4, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
+                              Inizio periodo lavorazione SAL #1
+                            </label>
+                            <MonthYearPicker
+                              value={data.sal1_period_start ?? ''}
+                              onChange={v => setData(prev => ({
+                                ...prev,
+                                sal1_period_start: v,
+                                sal1_period_end: prev.sal1_period_end || v,
+                              }))}
+                              id="sal1-period-start"
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', marginBottom: 4, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
+                              Fine periodo lavorazione SAL #1
+                            </label>
+                            <MonthYearPicker
+                              value={data.sal1_period_end ?? ''}
+                              onChange={v => setDataField('sal1_period_end', v)}
+                              id="sal1-period-end"
+                            />
+                          </div>
+                        </div>
+                        {salMonths > 0 && !invalidRange && (
+                          <div style={{ fontSize: 12, color: 'var(--color-text-info)', background: 'var(--color-bg-info)', border: '1px solid var(--color-border-info)', padding: '6px 10px', borderRadius: 8, fontWeight: 600 }}>
+                            {data.works_calculation_method === 'tabella_c'
+                              ? (salMonths === 1
+                                  ? 'SAL mensile (1 mese · Tabella C: confronto ISSAL vs soglia di progetto IS).'
+                                  : `SAL plurimensile (${salMonths} mesi · Tabella C: media Base 100 su ISSAL e IS di progetto).`)
+                              : (salMonths === 1
+                                  ? 'SAL mensile (1 mese — Tabella B punto 6.a: indice normalizzato base 100 del mese).'
+                                  : `SAL plurimensile (${salMonths} mesi — Tabella B punto 6.b: media aritmetica base 100 dei mesi della SAL).`)}
+                          </div>
+                        )}
+                        {!data.works_pre_tol && data.works_calculation_method === 'tabella_c' && (
+                          <SalTolBreakdownInput
+                            projectTols={(data.tol_selections || []).map(t => ({
+                              code: t.code,
+                              weight_percent: t.weight,
+                            }))}
+                            value={data.sal1_tol_breakdown}
+                            onChange={next => setDataField('sal1_tol_breakdown', next)}
+                          />
+                        )}
+                        {invalidRange && (
+                          <div style={{ fontSize: 12, fontWeight: 600, background: 'var(--color-bg-error)', color: 'var(--color-text-error)', border: '1px solid var(--color-border-error)', padding: '8px 10px', borderRadius: 8 }}>
+                            Il mese di fine lavorazione non può precedere quello di inizio.
+                          </div>
+                        )}
+                        {beforeAward && !invalidRange && (
+                          <div style={{ fontSize: 12, background: 'var(--color-bg-warning, #fffbeb)', color: 'var(--color-text-warning, #92400e)', border: '1px solid var(--color-border-warning, #f59e0b)', padding: '8px 10px', borderRadius: 8 }}>
+                            Avviso: il periodo della 1ª SAL precede il mese di aggiudicazione (base 100).
+                          </div>
+                        )}
+                        {overContract && (
+                          <div style={{ fontSize: 12, background: 'var(--color-bg-warning, #fffbeb)', color: 'var(--color-text-warning, #92400e)', border: '1px solid var(--color-border-warning, #f59e0b)', padding: '8px 10px', borderRadius: 8 }}>
+                            Avviso: l&apos;importo della 1ª SAL supera l&apos;importo contrattuale lavori indicato sopra.
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
                 </div>
-              </div>
-
-              {/* Revisione ricorrente */}
-              <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
-                <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={data.recurrent_enabled === true}
-                    onChange={e => setDataField('recurrent_enabled', e.target.checked)}
-                  />
-                  Revisione ricorrente (cicli periodici fino a fine contratto)
-                </label>
-                {data.recurrent_enabled && (
-                  <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <label style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Frequenza:</label>
-                      <select
-                        value={data.recurrent_frequency || 'annual'}
-                        onChange={e => setDataField('recurrent_frequency', e.target.value)}
-                        style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
-                      >
-                        <option value="monthly">Mensile</option>
-                        <option value="quarterly">Trimestrale</option>
-                        <option value="semiannual">Semestrale</option>
-                        <option value="annual">Annuale</option>
-                      </select>
-                      <span style={{ fontSize: 11, color: 'var(--color-text-light)' }}>
-                        Richiede data termine contratto e query SDMX su tutte le serie.
+              ) : (
+                <>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
+                      Periodo di confronto — mese di rilevazione
+                      <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: 'var(--color-text-light)', marginLeft: 6, fontSize: 11 }}>
+                        (solo mese e anno)
                       </span>
-                    </div>
-                    {(data.recurrent_frequency || 'annual') !== 'monthly' && (
-                      <div style={{ fontSize: 12, color: 'var(--color-text-info)', background: 'var(--color-bg-info)', padding: '6px 10px', borderRadius: 6 }}>
-                        I cicli plurimensili (trimestrali/semestrali/annuali) applicano automaticamente la normalizzazione a base 100 sul primo indice e la media del periodo per ogni SAL.
+                    </label>
+                    <MonthYearPicker value={data.comparison_period} onChange={v => setDataField('comparison_period', v)} id="comparison-period" />
+                    <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
+                      Seleziona dalle tendine il mese di rilevazione corrente — deve essere successivo al periodo base. Se vuoto, viene proposto il mese del termine contratto (se manca, quello di avvio).
+                    </p>
+                    {data.comparison_period && (
+                      <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.4 }}>
+                        Selezionato: <strong style={{ color: 'var(--color-text-primary)', fontFamily: 'ui-monospace, monospace' }}>{data.comparison_period.slice(0, 7)}</strong>
+                      </p>
+                    )}
+                    {data.base_period && data.comparison_period && data.base_period > data.comparison_period && (
+                      <div
+                        style={{
+                          marginTop: 8, padding: '9px 12px', borderRadius: 10, fontSize: 12, fontWeight: 600,
+                          background: 'var(--color-bg-error)', color: 'var(--color-text-error)', border: '1px solid var(--color-border-error)',
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        Il periodo base deve precedere il confronto — con l’ordine inverso la variazione avrebbe segno invertito.
                       </div>
                     )}
                   </div>
-                )}
-              </div>
+
+                  {data.cpv_selections.length > 1 && (
+                    <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
+                      <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={data.apply_only_exceeding_components === true}
+                          onChange={e => setDataField('apply_only_exceeding_components', e.target.checked)}
+                        />
+                        Applica revisione solo alle prestazioni (CPV) con variazione individuale &gt; 5% (Art. 13, c. 1, lett. e)
+                      </label>
+                      <div style={{ marginTop: 6, fontSize: 12, color: 'var(--color-text-muted)' }}>
+                        L&apos;attivazione resta determinata dalla media ponderata complessiva (&gt; ±5%); se spuntato, i documenti di gara limitano il pagamento alle sole prestazioni che superano individualmente il 5%.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Modalità SAL plurimensile (normalizzazione base 100 + media periodo) */}
+                  <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
+                    <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={data.averaging_mode === 'plurimensile_mean'}
+                        onChange={e => setDataField('averaging_mode', e.target.checked ? 'plurimensile_mean' : 'point')}
+                      />
+                      SAL plurimensile: normalizza primo indice a 100 e calcola media del periodo
+                    </label>
+                    <div style={{ marginTop: 6, fontSize: 12, color: 'var(--color-text-muted)' }}>
+                      Normalizza il valore dell&apos;indice al periodo base a 100, esprime i mesi successivi come delta da 100 e utilizza la media del periodo da base 100 al periodo di confronto (Allegato II.2-bis, Tabella B, punti 3 e 6).
+                    </div>
+                  </div>
+
+                  {/* Revisione ricorrente */}
+                  <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
+                    <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={data.recurrent_enabled === true}
+                        onChange={e => setDataField('recurrent_enabled', e.target.checked)}
+                      />
+                      Revisione ricorrente (cicli periodici fino a fine contratto)
+                    </label>
+                    {data.recurrent_enabled && (
+                      <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <label style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Frequenza:</label>
+                          <select
+                            value={data.recurrent_frequency || 'annual'}
+                            onChange={e => setDataField('recurrent_frequency', e.target.value)}
+                            style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
+                          >
+                            <option value="monthly">Mensile</option>
+                            <option value="quarterly">Trimestrale</option>
+                            <option value="semiannual">Semestrale</option>
+                            <option value="annual">Annuale</option>
+                          </select>
+                          <span style={{ fontSize: 11, color: 'var(--color-text-light)' }}>
+                            Richiede data termine contratto e query SDMX su tutte le serie.
+                          </span>
+                        </div>
+                        {(data.recurrent_frequency || 'annual') !== 'monthly' && (
+                          <div style={{ fontSize: 12, color: 'var(--color-text-info)', background: 'var(--color-bg-info)', padding: '6px 10px', borderRadius: 6 }}>
+                            I cicli plurimensili (trimestrali/semestrali/annuali) applicano automaticamente la normalizzazione a base 100 sul primo indice e la media del periodo per ogni SAL.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )
@@ -3982,7 +4569,7 @@ export default function CaseWizardV2() {
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   {data.works_pre_tol && (() => {
-                    const reg = resolveWorksPreTolRegime(data.base_period)
+                    const reg = resolveWorksPreTolRegime(data.procedure_start_date || data.base_period)
                     const isWarn = reg.regime === 'dlgs_50_2016'
                     const thr = isWarn ? (data.pre_tol_threshold_override ?? reg.defaultThreshold) : reg.defaultThreshold
                     const rec = isWarn ? (data.pre_tol_recognition_override ?? reg.defaultRecognition) : reg.defaultRecognition
@@ -4311,20 +4898,41 @@ export default function CaseWizardV2() {
                             if (entries.length === 1) return `Pre-TOL: ${entries[0].seriesId}`
                             return `Pre-TOL: ${entries.length} indici`
                           })()
-                        : `${data.tol_selections?.length || 0} TOL`)
+                        : `${data.tol_selections?.length || 0} TOL (${data.works_calculation_method === 'tabella_c' ? 'Tabella C' : 'Tabella B'})`)
                       : data.cpv_selections.map(s => s.cpv_code).join(', ')}
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                  <span style={{ color: 'var(--color-text-muted)' }}>Importo</span>
+                  <span style={{ color: 'var(--color-text-muted)' }}>
+                    {data.contract_type === 'works' ? 'Importo contrattuale lavori' : 'Importo'}
+                  </span>
                   <span style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>{formatItCurrency(data.amount)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                  <span style={{ color: 'var(--color-text-muted)' }}>Periodo</span>
-                  <span style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontFamily: 'ui-monospace, monospace', fontSize: 12 }}>
-                    {data.base_period ? data.base_period.substring(0, 7) : '—'} → {data.comparison_period ? data.comparison_period.substring(0, 7) : '—'}
-                  </span>
-                </div>
+                {data.contract_type === 'works' ? (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span style={{ color: 'var(--color-text-muted)' }}>Aggiudicazione (Base 100)</span>
+                      <span style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontFamily: 'ui-monospace, monospace', fontSize: 12 }}>
+                        {data.base_period ? data.base_period.substring(0, 7) : '—'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span style={{ color: 'var(--color-text-muted)' }}>1ª SAL</span>
+                      <span style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: 12 }}>
+                        {data.sal1_enabled && data.sal1_period_start && data.sal1_period_end
+                          ? `${data.sal1_label || 'SAL #1'} (${data.sal1_period_start.slice(0, 7)} → ${data.sal1_period_end.slice(0, 7)}, ${formatItCurrency(data.sal1_amount ?? 0)})`
+                          : 'Da inserire nel Report'}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                    <span style={{ color: 'var(--color-text-muted)' }}>Periodo</span>
+                    <span style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontFamily: 'ui-monospace, monospace', fontSize: 12 }}>
+                      {data.base_period ? data.base_period.substring(0, 7) : '—'} → {data.comparison_period ? data.comparison_period.substring(0, 7) : '—'}
+                    </span>
+                  </div>
+                )}
               </div>
 
             {mappingIssues().length > 0 && (
@@ -4348,7 +4956,41 @@ export default function CaseWizardV2() {
         )
 
       case 5: {
-        const activeCycle = cycles.find(c => c.id === selectedCycleId) || null
+        const isWorksSalReport =
+          data.contract_type === 'works'
+          || Boolean(
+            reportData?.sections?.some(
+              (s: any) => s?.data?.works_sal_mode === true || s?.data?.legacy_works_single_result === true,
+            ),
+          )
+        const worksSalPanelNode = id && isWorksSalReport ? (
+          <WorksSalPanel
+            caseId={id}
+            summary={worksSalSummary}
+            sals={worksSals}
+            selectedSalId={selectedSalId}
+            onSelectSal={async s => {
+              setSelectedSalId(s.id)
+              setCycleReportLoading(true)
+              try {
+                await loadReport(undefined, s.id)
+              } finally {
+                setCycleReportLoading(false)
+              }
+            }}
+            onSalsUpdated={async preferredSalId => {
+              await loadWorksSals(preferredSalId)
+            }}
+            onError={setError}
+            thresholdPercent={
+              (reportData?.sections?.find((s: any) => s.title === 'Parametri Normativi')?.data?.threshold_percent as number | undefined) ?? null
+            }
+            legacySingleResult={Boolean(
+              reportData?.sections?.find((s: any) => s.title === 'Risultato Calcolo')?.data?.legacy_works_single_result,
+            )}
+          />
+        ) : null
+        const activeCycle = !isWorksSalReport ? (cycles.find(c => c.id === selectedCycleId) || null) : null
         const activeCycleLabel = activeCycle
           ? {
               sequenceNo: activeCycle.sequence_no,
@@ -4356,7 +4998,7 @@ export default function CaseWizardV2() {
               statusLabel: cycleStatusLabel(activeCycle.status),
             }
           : null
-        const cyclesPanelNode = id && planData && cycles.length > 0 ? (
+        const cyclesPanelNode = !isWorksSalReport && id && planData && cycles.length > 0 ? (
           <RevisionCyclesPanel
             caseId={id}
             planData={planData}
@@ -4396,7 +5038,7 @@ export default function CaseWizardV2() {
                 <ReportV2View
                   reportData={reportData}
                   activeCycleLabel={activeCycleLabel}
-                  cyclesSlot={cyclesPanelNode}
+                  cyclesSlot={isWorksSalReport ? worksSalPanelNode : cyclesPanelNode}
                 />
               </div>
             ) : (
@@ -4416,7 +5058,7 @@ export default function CaseWizardV2() {
                   />
                   <p style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>Caricamento report...</p>
                 </div>
-                {cyclesPanelNode}
+                {isWorksSalReport ? worksSalPanelNode : cyclesPanelNode}
               </>
             )}
           </div>
@@ -4511,8 +5153,14 @@ export default function CaseWizardV2() {
                 gap: 6,
               }}
             >
-              {currentStep === 4 ? (loading ? 'Calcolo…' : 'Calcola') : 'Avanti'}
-              <span aria-hidden>{currentStep === 4 ? '✦' : '→'}</span>
+              {currentStep === 4
+                ? (loading
+                    ? 'Calcolo…'
+                    : data.contract_type === 'works'
+                      ? (data.sal1_enabled ? 'Calcola 1ª SAL e apri Report' : 'Apri Report e gestisci SAL')
+                      : 'Calcola')
+                : 'Avanti'}
+              <span aria-hidden>{currentStep === 4 ? (data.contract_type === 'works' && !data.sal1_enabled ? '→' : '✦') : '→'}</span>
             </button>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }} className="no-print">
