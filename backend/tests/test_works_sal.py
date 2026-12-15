@@ -524,7 +524,8 @@ def test_works_sal_full_api_lifecycle_and_deletion(client, db, monkeypatch):
             f"/api/v1/cases/{case_id}/works-sals/{sal2_id}/void",
             json={"reason": "SAL errata"},
         ).status_code == 200
-        assert client.delete(f"/api/v1/cases/{case_id}/works-sals/{sal2_id}").status_code == 204
+        r_delete_sal2 = client.delete(f"/api/v1/cases/{case_id}/works-sals/{sal2_id}")
+        assert r_delete_sal2.status_code == 204
 
         # 11. Eliminazione pratica con FK circolare works_sal <-> revision_result va a buon fine
         r_del = client.delete(f"/api/v1/cases/{case_id}")
