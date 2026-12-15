@@ -1177,12 +1177,12 @@ export default function CaseWizardV2() {
           cpv_description: cpvSelections[0]?.description || '',
           amount: asNumber(s['amount']) ?? 0,
           base_period: rawBase || (awardDate ? `${awardDate.slice(0, 7)}-01` : ''),
-          comparison_period: normType === 'works' ? '' : (rawComparison || (endDate ? `${endDate.slice(0, 7)}-01` : (execStart ? `${execStart.slice(0, 7)}-01` : ''))),
+          comparison_period: normType === 'works' ? '' : (rawComparison || (endDate ? `${endDate.slice(0, 7)}-01` : '')),
           indices_config: isRecord(s['indices_config']) ? s['indices_config'] as unknown as IndicesConfig : undefined,
           result: isRecord(s['result']) ? s['result'] as unknown as CalcResultLike : null,
           recurrent_enabled: normType === 'works' ? false : s['recurrent_enabled'] === true,
           recurrent_frequency: typeof s['recurrent_frequency'] === 'string' ? s['recurrent_frequency'] : 'annual',
-          averaging_mode: s['averaging_mode'] === 'plurimensile_mean' ? 'plurimensile_mean' : 'point',
+          averaging_mode: normType === 'works' && s['averaging_mode'] === 'plurimensile_mean' ? 'plurimensile_mean' : 'point',
           apply_only_exceeding_components: s['apply_only_exceeding_components'] === true,
           sal1_enabled: normType === 'works' ? hasSal1 : false,
           sal1_label: typeof s['sal1_label'] === 'string' ? s['sal1_label'] : '',
@@ -1279,7 +1279,7 @@ export default function CaseWizardV2() {
           result: d.contract_type === 'works' ? null : (d.result || null),
           recurrent_enabled: d.contract_type === 'works' ? false : (d.recurrent_enabled ?? false),
           recurrent_frequency: d.recurrent_frequency ?? 'annual',
-          averaging_mode: d.averaging_mode ?? 'point',
+          averaging_mode: d.contract_type === 'works' ? (d.averaging_mode ?? 'point') : 'point',
           apply_only_exceeding_components: d.apply_only_exceeding_components === true,
           sal1_label: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_label?.trim() || null) : null,
           sal1_period_start: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_period_start || null) : null,
@@ -1308,7 +1308,7 @@ export default function CaseWizardV2() {
   // avvio+termine e durata vuota → propone durata; se tutti e tre incoerenti
   // → solo warning inline, i valori utente restano. Prefill-if-empty:
   // base ← data provvedimento di aggiudicazione (Art. 4 c. 2 / Art. 12 c. 1),
-  // confronto ← termine (fallback avvio).
+  // confronto ← termine contratto.
   const handleContractDateBlur = () => {
     const d = dataRef.current
     const next = { ...d }
@@ -1325,8 +1325,6 @@ export default function CaseWizardV2() {
     if (next.contract_type !== 'works' && !next.comparison_period) {
       if (next.contract_end_date.length >= 7) {
         next.comparison_period = `${next.contract_end_date.slice(0, 7)}-01`
-      } else if (next.execution_start_date.length >= 7) {
-        next.comparison_period = `${next.execution_start_date.slice(0, 7)}-01`
       }
     }
     setData(next)
@@ -2233,7 +2231,7 @@ export default function CaseWizardV2() {
               base_period: calcBasePeriod,
               comparison_period: calcComparisonPeriod,
               indices_config: indicesConfig,
-              averaging_mode: data.averaging_mode ?? 'point',
+              averaging_mode: 'point',
             }),
           })
         } else {
@@ -2259,7 +2257,7 @@ export default function CaseWizardV2() {
               base_period: calcBasePeriod,
               comparison_period: calcComparisonPeriod,
               components,
-              averaging_mode: data.averaging_mode ?? 'point',
+              averaging_mode: 'point',
               apply_only_exceeding_components: data.apply_only_exceeding_components === true,
             }),
           })
@@ -2326,7 +2324,7 @@ export default function CaseWizardV2() {
             result,
             recurrent_enabled: data.recurrent_enabled ?? false,
             recurrent_frequency: data.recurrent_frequency ?? 'annual',
-            averaging_mode: data.averaging_mode ?? 'point',
+            averaging_mode: 'point',
             apply_only_exceeding_components: data.apply_only_exceeding_components === true,
           })
         })
@@ -4078,7 +4076,7 @@ export default function CaseWizardV2() {
                 </div>
                 <div>
                   <label htmlFor="execution-start-date" style={{ display: 'block', marginBottom: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-muted)' }}>
-                    {data.contract_type === 'works' ? 'Data avvio / consegna lavori' : 'Data emissione SAL'}
+                    {data.contract_type === 'works' ? 'Data avvio / consegna lavori' : 'Data avvio esecuzione'}
                   </label>
                   <DateField
                     id="execution-start-date"
@@ -4089,7 +4087,7 @@ export default function CaseWizardV2() {
                   <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
                     {data.contract_type === 'works'
                       ? 'Data del verbale di consegna / avvio lavori (opzionale).'
-                      : 'Se vuota, il periodo di confronto resta da compilare a mano.'}
+                      : 'Data di avvio / decorrenza dell’esecuzione contrattuale (opzionale; usata con la durata per proporre il termine).'}
                   </p>
                 </div>
                 <div>
@@ -4375,7 +4373,7 @@ export default function CaseWizardV2() {
                     </label>
                     <MonthYearPicker value={data.comparison_period} onChange={v => setDataField('comparison_period', v)} id="comparison-period" />
                     <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--color-text-light)', lineHeight: 1.4 }}>
-                      Seleziona dalle tendine il mese di rilevazione corrente — deve essere successivo al periodo base. Se vuoto, viene proposto il mese del termine contratto (se manca, quello di avvio).
+                      Seleziona dalle tendine il mese di rilevazione corrente — deve essere successivo al periodo base. Se vuoto, viene proposto il mese del termine contratto.
                     </p>
                     {data.comparison_period && (
                       <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.4 }}>
@@ -4411,21 +4409,6 @@ export default function CaseWizardV2() {
                     </div>
                   )}
 
-                  {/* Modalità SAL plurimensile (normalizzazione base 100 + media periodo) */}
-                  <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
-                    <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={data.averaging_mode === 'plurimensile_mean'}
-                        onChange={e => setDataField('averaging_mode', e.target.checked ? 'plurimensile_mean' : 'point')}
-                      />
-                      SAL plurimensile: normalizza primo indice a 100 e calcola media del periodo
-                    </label>
-                    <div style={{ marginTop: 6, fontSize: 12, color: 'var(--color-text-muted)' }}>
-                      Normalizza il valore dell&apos;indice al periodo base a 100, esprime i mesi successivi come delta da 100 e utilizza la media del periodo da base 100 al periodo di confronto (Allegato II.2-bis, Tabella B, punti 3 e 6).
-                    </div>
-                  </div>
-
                   {/* Revisione ricorrente */}
                   <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--color-border-light)', background: 'var(--color-bg-muted)' }}>
                     <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
@@ -4454,11 +4437,9 @@ export default function CaseWizardV2() {
                             Richiede data termine contratto e query SDMX su tutte le serie.
                           </span>
                         </div>
-                        {(data.recurrent_frequency || 'annual') !== 'monthly' && (
-                          <div style={{ fontSize: 12, color: 'var(--color-text-info)', background: 'var(--color-bg-info)', padding: '6px 10px', borderRadius: 6 }}>
-                            I cicli plurimensili (trimestrali/semestrali/annuali) applicano automaticamente la normalizzazione a base 100 sul primo indice e la media del periodo per ogni SAL.
-                          </div>
-                        )}
+                        <div style={{ fontSize: 12, color: 'var(--color-text-info)', background: 'var(--color-bg-info)', padding: '6px 10px', borderRadius: 6 }}>
+                          I cicli periodici confrontano l’indice (o il sistema ponderato di indici) a ciascuna scadenza di rilevazione rispetto al mese di aggiudicazione (Art. 12, c. 1 e Tabella D, punti 6–7).
+                        </div>
                       </div>
                     )}
                   </div>

@@ -91,7 +91,7 @@ class CalculationRequest(BaseModel):
         default="point",
         description=(
             "Modalità calcolo: point (puntuale) | "
-            "plurimensile_mean (normalizzazione base 100 + media periodo SAL)"
+            "plurimensile_mean (normalizzazione base 100 + media periodo)"
         ),
     )
 

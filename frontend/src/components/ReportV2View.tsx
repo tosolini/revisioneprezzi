@@ -454,6 +454,7 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
     if (!section) return null;
 
     const data = section.data;
+    const contractType = getSectionByTitle('Dati Contratto')?.data?.contract_type;
 
     return (
       <div style={sectionStyle}>
@@ -603,7 +604,7 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
 
           {data.execution_start_date && (
             <div>
-              <p style={labelStyle}>{data.works_sal_mode ? 'Data avvio lavori' : 'Data emissione SAL'}</p>
+              <p style={labelStyle}>{(data.works_sal_mode || data.contract_type === 'works' || contractType === 'works') ? 'Data avvio lavori' : 'Data avvio esecuzione'}</p>
               <p style={{ margin: 0 }}>
                 {new Date(data.execution_start_date).toLocaleDateString('it-IT')}
               </p>
@@ -685,7 +686,7 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
                         ? 'Indice Base 100 SAL Attiva (Mensile)'
                         : 'Media Indice Periodo SAL Attiva'))
                 : data.averaging_mode === 'plurimensile_mean'
-                  ? 'Media Indice Periodo SAL'
+                  ? 'Media Indice Periodo'
                   : 'Indice Sintetico Confronto'}
             </p>
             <p style={{ fontSize: 36, fontWeight: 700, color: 'var(--color-text-info)', margin: 0 }}>

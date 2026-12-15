@@ -33,8 +33,8 @@ def is_plurimensile_frequency(frequency: str | None) -> bool:
     return (frequency or "").lower() in PLURIMENSILE_FREQUENCIES
 
 
-def _wizard_averaging_mode(db: Session, case_id: Any) -> str:
-    """Legge eventuale averaging_mode salvato in wizard_v2_state."""
+def _load_wizard_v2_state(db: Session, case_id: Any) -> dict[str, Any]:
+    """Legge e decodifica il payload JSON di wizard_v2_state (step=0)."""
     wa = (
         db.query(WizardAnswer)
         .filter(
@@ -45,12 +45,18 @@ def _wizard_averaging_mode(db: Session, case_id: Any) -> str:
         .first()
     )
     if not wa or not wa.field_value:
-        return "point"
+        return {}
     try:
         state = json.loads(wa.field_value)
     except (json.JSONDecodeError, TypeError):
-        return "point"
-    if not isinstance(state, dict):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _wizard_averaging_mode(db: Session, case_id: Any) -> str:
+    """Legge eventuale averaging_mode salvato in wizard_v2_state."""
+    state = _load_wizard_v2_state(db, case_id)
+    if not state:
         return "point"
     mode = state.get("averaging_mode")
     if mode in ("point", "plurimensile_mean"):
@@ -62,7 +68,14 @@ def _wizard_averaging_mode(db: Session, case_id: Any) -> str:
 
 
 def resolve_plan_averaging_mode(db: Session, plan: RevisionPlan | None, case_id: Any) -> str:
-    """Determina la modalità di calcolo (point | plurimensile_mean) per i cicli del piano."""
+    """Determina la modalità di calcolo (point | plurimensile_mean) per i cicli del piano.
+
+    I contratti di servizi, forniture e misti (Sezione III / Tabella D) usano
+    sempre il confronto puntuale rispetto al mese del provvedimento di aggiudicazione.
+    La normalizzazione a base 100 e media plurimensile (Tabella B) è riservata ai lavori.
+    """
+    if _contract_type_for_case(db, case_id) != "works":
+        return "point"
     if plan and is_plurimensile_frequency(plan.frequency):
         return "plurimensile_mean"
     return _wizard_averaging_mode(db, case_id)
@@ -373,22 +386,8 @@ def _works_pre_tol_context(
     db: Session, case_id: Any
 ) -> tuple[bool, date | None, float | None, float | None]:
     """Estrae flag e parametri works_pre_tol dallo stato wizard_v2."""
-    wa = (
-        db.query(WizardAnswer)
-        .filter(
-            WizardAnswer.case_id == case_id,
-            WizardAnswer.step == 0,
-            WizardAnswer.field_key == "wizard_v2_state",
-        )
-        .first()
-    )
-    if not wa or not wa.field_value:
-        return False, None, None, None
-    try:
-        state = json.loads(wa.field_value)
-    except (json.JSONDecodeError, TypeError):
-        return False, None, None, None
-    if not isinstance(state, dict):
+    state = _load_wizard_v2_state(db, case_id)
+    if not state:
         return False, None, None, None
     works_pre_tol = bool(state.get("works_pre_tol"))
     ref_date: date | None = None
@@ -481,12 +480,16 @@ def calculate_cycle(
 
 
 def _contract_type_for_case(db: Session, case_id) -> str:
-    # try ContractContext
+    # try ContractContext, fallback to wizard_v2_state
     from app.models.contract_context import ContractContext
 
     ctx = db.query(ContractContext).filter(ContractContext.case_id == case_id).first()
     if ctx and ctx.contract_type:
         return ctx.contract_type
+    state = _load_wizard_v2_state(db, case_id)
+    ct = state.get("contract_type")
+    if isinstance(ct, str) and ct:
+        return ct
     return "services"
 
 

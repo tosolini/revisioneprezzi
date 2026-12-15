@@ -130,9 +130,16 @@ function renderMarkdown(md: string, query = ''): string {
       const safeAlt = alt.replace(/"/g, '&quot;')
       return `<img src="${safeSrc}" alt="${safeAlt}" loading="lazy" />`
     })
+    // Protegge i blocchi inline code (`...`) prima di bold/em/link
+    const ESC = '\u0001'
+    const codeTokens: string[] = []
+    t = t.replace(/`([^`]+)`/g, (_m, code: string) => {
+      const idx = codeTokens.length
+      codeTokens.push(`<code class="md-code">${code}</code>`)
+      return `${ESC}C${idx}${ESC}`
+    })
     // Gli asterischi escape (\*) sono marcatori/footnote: li si protegge con
     // un sentinella senza asterisco (prima di bold/em) e li si ripristina.
-    const ESC = '\u0001'
     t = t.replace(/\\\*/g, ESC + 'A')
     t = t.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     t = t.replace(/\*(.+?)\*/g, '<em>$1</em>')
@@ -145,6 +152,7 @@ function renderMarkdown(md: string, query = ''): string {
       const safeHref = href.replace(/"/g, '&quot;')
       return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`
     })
+    t = t.replace(new RegExp(`${ESC}C(\\d+)${ESC}`, 'g'), (_m, idx: string) => codeTokens[Number(idx)] ?? '')
     return t
   }
   // Sostituzioni per il rendering delle formule (Allegato II.2-bis).
@@ -321,7 +329,7 @@ export default function MarkdownDocPage({ src, searchPlaceholder, quickNav }: { 
 
   useEffect(() => {
     setLoading(true)
-    fetch(src)
+    fetch(src, { cache: 'no-cache' })
       .then(r => r.text())
       .then(text => {
         setContent(text)
@@ -380,6 +388,7 @@ export default function MarkdownDocPage({ src, searchPlaceholder, quickNav }: { 
         .search-snippet { background: var(--color-bg-offset); border: 1px solid var(--color-border-light); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--color-text-secondary); }
         .md-figure { margin: 1em auto; text-align: center; }
         .md-figure img, p img { max-width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--color-border-light); box-shadow: 0 2px 12px var(--color-shadow); }
+        code.md-code { background: var(--color-bg-offset); border: 1px solid var(--color-border-light); border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.9em; color: var(--color-text-primary); }
         .formula { text-align: center; margin: 0.8em 0; padding: 12px 18px; background: var(--color-bg-offset); border: 1px solid var(--color-border-light); border-radius: 10px; font-family: Georgia, 'Times New Roman', serif; font-style: italic; font-size: 15px; color: var(--color-text-primary); line-height: 1.6; }
         .formula .frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 6px; }
         .formula .num { padding: 0 10px 4px; border-bottom: 1.5px solid var(--color-text-primary); }

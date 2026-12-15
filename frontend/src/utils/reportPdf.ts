@@ -247,7 +247,7 @@ function renderAmounts(d: AnyRecord): AnyRecord[] {
     ),
   ];
   if (d.stipulation_date) cols.push(pair('Data stipula', itDate(d.stipulation_date)));
-  if (d.execution_start_date) cols.push(pair('Data emissione SAL', itDate(d.execution_start_date)));
+  if (d.execution_start_date) cols.push(pair((d.works_sal_mode || d.contract_type === 'works') ? 'Data avvio lavori' : 'Data avvio esecuzione', itDate(d.execution_start_date)));
   if (d.contract_end_date) cols.push(pair('Termine contratto', itDate(d.contract_end_date)));
   if (d.duration_months != null) cols.push(pair('Durata (mesi)', str(d.duration_months)));
   out.push({ columns: [{ stack: cols.filter((_, i) => i % 2 === 0) }, { stack: cols.filter((_, i) => i % 2 === 1) }], columnGap: 16, margin: [0, 0, 0, 4] });
@@ -489,7 +489,9 @@ function renderCalculation(d: AnyRecord): AnyRecord[] {
       d.plurimensile_detail as AnyRecord | undefined,
       d.works_sal_mode
         ? `Dettaglio Indici Base 100 (${str(d.sal_detail?.sal_label ?? d.active_sal_label ?? 'SAL attiva')})`
-        : 'Dettaglio SAL Plurimensile (Base 100 e Media Periodo)',
+        : (d.legacy_works_single_result
+            ? 'Dettaglio SAL Plurimensile (Base 100 e Media Periodo)'
+            : 'Dettaglio Media Periodo (Base 100)'),
     );
     if (d.excess_percent != null || d.recognition_percent != null) {
       const cols = [];
@@ -549,10 +551,11 @@ export function buildReportDoc(report: ReportData, caseTitle?: string): TDocumen
   if (caseTitle) content.push({ text: caseTitle, style: 'subtitle', margin: [0, 0, 0, 12] });
   else content.push({ text: '', margin: [0, 0, 0, 12] });
 
+  const contractType = sectionOf(report, 'Dati Contratto')?.contract_type;
   const sections: Array<[string, (d: AnyRecord) => AnyRecord[]]> = [
     ['Dati Contratto', renderContract],
     ['Classificazione', renderClassification],
-    ['Importi e Date', renderAmounts],
+    ['Importi e Date', d => renderAmounts({ ...d, contract_type: d.contract_type ?? contractType })],
     ['Indici ISTAT', renderIndices],
     ['Parametri Normativi', renderNormative],
     ['Risultato Calcolo', renderCalculation],
@@ -639,10 +642,14 @@ export function buildFascicoloDoc(caseTitle: string, cycles: Array<{ cycle: any;
       content.push({ text: watermark, fontSize: 48, bold: true, color: '#d1d5db', alignment: 'center', margin: [0, 20, 0, 20] });
     }
     if (rep?.sections) {
+      const cyContractType = rep.sections.find((s: any) => s.title === 'Dati Contratto')?.data?.contract_type;
       for (const [title, render] of sections) {
         const sec = rep.sections.find((s: any) => s.title === title);
         if (!sec) continue;
-        content.push(...render(sec.data as AnyRecord));
+        const secData = title === 'Importi e Date'
+          ? { ...(sec.data as AnyRecord), contract_type: (sec.data as AnyRecord).contract_type ?? cyContractType }
+          : (sec.data as AnyRecord);
+        content.push(...render(secData));
       }
     } else if (rep?.error) {
       content.push({ text: `Errore: ${rep.error}`, style: 'info' });

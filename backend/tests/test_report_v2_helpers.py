@@ -124,3 +124,85 @@ def test_get_index_observation_exact_and_fallbacks(db):
         None,
         False,
     )
+
+
+def test_report_markdown_execution_start_label_by_contract_type():
+    from app.services.report_service import env
+
+    tmpl = env.get_template("report.md.j2")
+    base_ctx = {
+        "case": SimpleNamespace(id="case-1", title="Pratica Test", created_at=datetime(2026, 1, 1)),
+        "cpv_assignments": [],
+        "classification": None,
+        "indices": {},
+        "revision_input": None,
+        "revision_result": None,
+        "override_reasons": [],
+        "audit_logs": [],
+        "generated_at": datetime(2026, 6, 1),
+    }
+
+    for ct in ("services", "supplies", "mixed"):
+        rendered = tmpl.render(
+            **base_ctx,
+            contract=SimpleNamespace(
+                contract_type=ct,
+                is_duration_contract=True,
+                instant_execution=False,
+                stipulation_date=date(2026, 1, 10),
+                execution_start_date=date(2026, 2, 1),
+                contract_end_date=date(2027, 2, 1),
+                duration_months=12,
+                contract_amount_total=100000.0,
+                amount_subject_to_revision=100000.0,
+            ),
+        )
+        assert "| Data avvio esecuzione | 01/02/2026 |" in rendered
+        assert "Data emissione SAL" not in rendered
+
+    rendered_works = tmpl.render(
+        **base_ctx,
+        contract=SimpleNamespace(
+            contract_type="works",
+            is_duration_contract=True,
+            instant_execution=False,
+            stipulation_date=date(2026, 1, 10),
+            execution_start_date=date(2026, 2, 1),
+            contract_end_date=date(2027, 2, 1),
+            duration_months=12,
+            contract_amount_total=100000.0,
+            amount_subject_to_revision=100000.0,
+        ),
+    )
+    assert "| Data avvio lavori | 01/02/2026 |" in rendered_works
+    assert "Data emissione SAL" not in rendered_works
+
+
+def test_generate_report_v2_amounts_includes_contract_type_for_non_works(db):
+    from app.api.v1.report_v2 import generate_report_v2
+    from app.models.case_file import CaseFile
+    from app.models.contract_context import ContractContext
+
+    case = CaseFile(title="Test report_v2 amounts contract_type")
+    db.add(case)
+    db.flush()
+    db.add(
+        ContractContext(
+            case_id=case.id,
+            contract_type="supplies",
+            execution_start_date=date(2026, 3, 1),
+        )
+    )
+    db.commit()
+
+    try:
+        rep = generate_report_v2(case.id, db=db)
+        amounts_sec = next(s.data for s in rep.sections if s.title == "Importi e Date")
+        assert amounts_sec["contract_type"] == "supplies"
+        assert amounts_sec["execution_start_date"] == "2026-03-01"
+    finally:
+        db.query(ContractContext).filter(ContractContext.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
+        db.commit()
