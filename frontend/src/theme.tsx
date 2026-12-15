@@ -2,11 +2,21 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 
 type Theme = 'light' | 'dark'
 
+export const FONT_SCALES = [0.9, 1, 1.1, 1.2, 1.3] as const
+export type FontScale = (typeof FONT_SCALES)[number]
+const FONT_SCALE_STORAGE_KEY = 'ui_font_scale'
+
 interface ThemeContextValue {
   theme: Theme
   isDark: boolean
   toggleTheme: () => void
   setTheme: (t: Theme) => void
+  fontScale: FontScale
+  canIncreaseFontScale: boolean
+  canDecreaseFontScale: boolean
+  increaseFontScale: () => void
+  decreaseFontScale: () => void
+  resetFontScale: () => void
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
@@ -15,6 +25,14 @@ function getInitialTheme(): Theme {
   const stored = localStorage.getItem('theme')
   if (stored === 'dark' || stored === 'light') return stored
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+function getInitialFontScale(): FontScale {
+  const raw = localStorage.getItem(FONT_SCALE_STORAGE_KEY)
+  if (!raw) return 1
+  const parsed = Number(raw)
+  const matched = FONT_SCALES.find(s => s === parsed)
+  return matched ?? 1
 }
 
 const LIGHT_VARS: Record<string, string> = {
@@ -123,6 +141,7 @@ function varsToCss(vars: Record<string, string>): string {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(getInitialTheme)
+  const [fontScale, setFontScaleState] = useState<FontScale>(getInitialFontScale)
 
   const setTheme = (t: Theme) => {
     setThemeState(t)
@@ -131,9 +150,32 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const toggleTheme = () => setTheme(theme === 'light' ? 'dark' : 'light')
 
+  const scaleIdx = FONT_SCALES.indexOf(fontScale)
+  const canDecreaseFontScale = scaleIdx > 0
+  const canIncreaseFontScale = scaleIdx < FONT_SCALES.length - 1
+
+  const setFontScale = (next: FontScale) => {
+    setFontScaleState(next)
+    localStorage.setItem(FONT_SCALE_STORAGE_KEY, String(next))
+  }
+
+  const increaseFontScale = () => {
+    if (canIncreaseFontScale) setFontScale(FONT_SCALES[scaleIdx + 1])
+  }
+
+  const decreaseFontScale = () => {
+    if (canDecreaseFontScale) setFontScale(FONT_SCALES[scaleIdx - 1])
+  }
+
+  const resetFontScale = () => setFontScale(1)
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--ui-scale', String(fontScale))
+  }, [fontScale])
 
   // Listen for OS-level preference changes
   useEffect(() => {
@@ -148,7 +190,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <ThemeContext.Provider value={{ theme, isDark: theme === 'dark', toggleTheme, setTheme }}>
+    <ThemeContext.Provider
+      value={{
+        theme,
+        isDark: theme === 'dark',
+        toggleTheme,
+        setTheme,
+        fontScale,
+        canIncreaseFontScale,
+        canDecreaseFontScale,
+        increaseFontScale,
+        decreaseFontScale,
+        resetFontScale,
+      }}
+    >
       <style>{`
         :root {
           ${varsToCss(LIGHT_VARS)}
@@ -162,6 +217,21 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         }
         body {
           margin: 0;
+        }
+        .app-main {
+          zoom: var(--ui-scale, 1);
+        }
+        .font-scale-btn:focus-visible {
+          outline: 2px solid #93c5fd;
+          outline-offset: 1px;
+        }
+        @media print {
+          .app-main {
+            zoom: 1 !important;
+          }
+          .no-print {
+            display: none !important;
+          }
         }
         ::selection {
           background: ${theme === 'dark' ? '#3b3b6e' : '#1a1a2e'};

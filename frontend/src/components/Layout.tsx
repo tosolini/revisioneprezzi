@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useTheme } from '../theme'
+import FontScaleControl from './FontScaleControl'
 import pkg from '../../package.json'
 
 declare const __BUILD_DATE__: string
@@ -67,27 +68,32 @@ export default function Layout({ children }: { children: ReactNode }) {
           Guida
         </Link>
 
-        {/* Theme toggle */}
-        <button
-          onClick={toggleTheme}
-          title={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
-          style={{
-            marginLeft: 'auto',
-            background: 'transparent', border: 'none', cursor: 'pointer',
-            color: '#ccc', fontSize: 18, padding: '4px 8px',
-            display: 'flex', alignItems: 'center', gap: 6,
-            fontFamily: 'inherit',
-          }}
-        >
-          {isDark ? '☀️' : '🌙'}
-        </button>
+        {/* Controlli destra: scala caratteri, tema e impostazioni */}
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+          <FontScaleControl />
 
-        <Link to="/settings" className={isActive('/settings')} style={{ color: 'var(--color-text-nav)', textDecoration: 'none', fontSize: 14, whiteSpace: 'nowrap' }}>
-          Impostazioni
-        </Link>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
+            title={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
+            style={{
+              background: 'transparent', border: 'none', cursor: 'pointer',
+              color: '#ccc', fontSize: 18, padding: '4px 8px',
+              display: 'flex', alignItems: 'center', gap: 6,
+              fontFamily: 'inherit',
+            }}
+          >
+            {isDark ? '☀️' : '🌙'}
+          </button>
+
+          <Link to="/settings" className={isActive('/settings')} style={{ color: 'var(--color-text-nav)', textDecoration: 'none', fontSize: 14, whiteSpace: 'nowrap' }}>
+            Impostazioni
+          </Link>
+        </div>
       </nav>
 
-      <main style={{ maxWidth: 1200, margin: '0 auto', padding: '24px 24px 48px', width: '100%', flex: 1 }}>
+      <main className="app-main" style={{ maxWidth: 1200, margin: '0 auto', padding: '24px 24px 48px', width: '100%', flex: 1 }}>
         {children}
       </main>
 
