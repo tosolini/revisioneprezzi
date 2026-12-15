@@ -444,6 +444,7 @@ def generate_report_v2(
         award_bp = works_sal_summary.get("award_base_period") or v2_state.get("base_period")
         amounts_data = {
             "works_sal_mode": True,
+            "contract_type": ct,
             "contract_amount": works_sal_summary.get("contract_amount") or total_amount,
             "effective_contract_amount": (
                 works_sal_summary.get("effective_contract_amount")
@@ -486,6 +487,7 @@ def generate_report_v2(
         )
 
         amounts_data = {
+            "contract_type": ct,
             "contract_amount": total_amount,
             "revisable_amount": revisable or total_amount,
             "base_period": base_period_val,

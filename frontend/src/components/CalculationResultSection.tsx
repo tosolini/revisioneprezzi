@@ -454,7 +454,9 @@ export default function CalculationResultSection({
           <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
             {data.works_sal_mode
               ? `Dettaglio Indici Base 100 — ${data.sal_detail?.sal_label || data.active_sal_label || 'SAL attiva'}${data.sal_detail?.sal_type === 'monthly' ? ' (SAL Mensile · punto 6.a)' : data.sal_detail?.months_count ? ` (Plurimensile · ${data.sal_detail.months_count} mesi · punto 6.b)` : ''}`
-              : 'Dettaglio SAL Plurimensile (Base 100 e Media Periodo)'}
+              : (data.legacy_works_single_result
+                  ? 'Dettaglio SAL Plurimensile (Base 100 e Media Periodo)'
+                  : 'Dettaglio Media Periodo (Base 100)')}
           </p>
           {(Array.isArray(data.plurimensile_detail.monthly_points)
             ? [{ series_id: data.plurimensile_detail.series_id, weight: 100, raw_base_value: data.plurimensile_detail.raw_base_value, mean_normalized_value: data.plurimensile_detail.mean_normalized_value, monthly_points: data.plurimensile_detail.monthly_points, missing_periods: data.plurimensile_detail.missing_periods }]

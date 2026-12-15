@@ -6,7 +6,7 @@ This project is an MVP web application for calculating **price revision (revisio
 
 ## Panoramica
 
-Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.5.0** — wizard a 5 passi + gestione multi-SAL lavori (Tabella B / C e Varianti Art. 7) + revisione prezzi ricorrente.
+Il sistema guida l'utente nella compilazione di un dossier di revisione prezzi per appalti pubblici di **servizi, forniture, lavori e misti**, seguendo le regole dell'Allegato II.2-bis del D.Lgs. 36/2023. Versione corrente: **1.5.1** — wizard a 5 passi + gestione multi-SAL lavori (Tabella B / C e Varianti Art. 7) + revisione prezzi ricorrente.
 
 ### Funzionalità principali
 
@@ -240,6 +240,15 @@ L'"Aggiorna" salva solo URL e strategie: per ri-scaricare i dati si usa il pulsa
   segno errato. Il wizard blocca il passaggio con un messaggio esplicativo e le API rispondono
   `422`. Esiste un override esplicito di richiesta (`force_inverted_periods`) per allineamenti
   puntuali, ma non è esposto in alcuna interfaccia.
+
+## Novità nella 1.5.1
+
+- **Revisione prezzi ricorrente Servizi, Forniture e Misti (Art. 12, c. 1 e Tabella D, punti 6–7):**
+  - I cicli periodici (mensili, trimestrali, semestrali, annuali) utilizzano il confronto puntuale (`I_t` vs `I_0`) rispetto al mese di aggiudicazione (`revision_plan_service.py`, `CaseWizardV2.tsx`), riservando la media aritmetica plurimensile a Base 100 ai SAL lavori.
+  - Allineate le etichette e i dettagli di calcolo in API, report Markdown/HTML e PDF (`calculation_v2.py`, `revision_calculation_v2.py`, `report_v2.py`, `report.md.j2`, `CalculationResultSection.tsx`, `ReportV2View.tsx`, `reportPdf.ts`): distinzione tra *Data avvio lavori* e *Data avvio esecuzione* e tra *SAL plurimensile* (lavori) e *Media periodo (normalizzazione base 100)*, con relativi test aggiornati (`test_report_v2_helpers.py`, `test_revision_cycles.py`).
+- **Guida utente e caching documentazione:**
+  - Aggiunto il rendering del codice inline (`` `...` ``) in `MarkdownDocPage.tsx` e convertite le formule LaTeX residue in `frontend/public/guida.md` in simboli Unicode/codice inline leggibili.
+  - Configurato `Cache-Control: no-cache, must-revalidate` per i file `.md` in `frontend/nginx.conf` e `{ cache: 'no-cache' }` nel fetch della documentazione.
 
 ## Novità nella 1.5.0
 

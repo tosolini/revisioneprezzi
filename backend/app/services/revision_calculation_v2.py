@@ -2109,9 +2109,14 @@ def calculate_price_revision(
                 f"Media({p_start}..{p_end}) = ({norm_terms}) / {pluri['periods_count']} "
                 f"= {_fmt_num(comp_value, 4)}"
             )
+            mean_modalita = (
+                "SAL plurimensile (normalizzazione base 100 + media periodo)"
+                if contract_type == "works"
+                else "Media periodo (normalizzazione base 100)"
+            )
             step_details = {
                 "serie": series_id,
-                "modalita": "SAL plurimensile (normalizzazione base 100 + media periodo)",
+                "modalita": mean_modalita,
                 "formula": "Ĩ_t = (I_t / I_0) × 100; Media = (100 + Σ Ĩ_t) / N",
                 "periodo_base": base_period.isoformat(),
                 "valore_base_grezzo": pluri["raw_base_value"],
@@ -2132,7 +2137,11 @@ def calculate_price_revision(
             steps.append(
                 {
                     "step": 1,
-                    "description": "Normalizzazione a base 100 e media plurimensile SAL",
+                    "description": (
+                        "Normalizzazione a base 100 e media plurimensile SAL"
+                        if contract_type == "works"
+                        else "Normalizzazione a base 100 e media periodo"
+                    ),
                     "formula": "Ĩ_t = (I_t / I_0) × 100; Media = (100 + Σ Ĩ_t) / N",
                     "calculation": calc_mean_str,
                     "details": step_details,
@@ -2323,12 +2332,20 @@ def calculate_price_revision(
         steps.append(
             {
                 "step": 1,
-                "description": "Normalizzazione a base 100 e media plurimensile SAL (composito)",
+                "description": (
+                    "Normalizzazione a base 100 e media plurimensile SAL (composito)"
+                    if contract_type == "works"
+                    else "Normalizzazione a base 100 e media periodo (composito)"
+                ),
                 "formula": comp_formula,
                 "calculation": calculation_display,
                 "details": {
                     "componenti": components,
-                    "modalita": "SAL plurimensile (normalizzazione base 100 + media periodo)",
+                    "modalita": (
+                        "SAL plurimensile (normalizzazione base 100 + media periodo)"
+                        if contract_type == "works"
+                        else "Media periodo (normalizzazione base 100)"
+                    ),
                     "formula": comp_formula,
                     "periodo_base": base_period.isoformat(),
                     "indice_sintetico_base": 100.0,

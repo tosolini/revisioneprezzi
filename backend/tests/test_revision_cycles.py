@@ -5,6 +5,7 @@ from datetime import date
 
 from app.models.index_observation import IndexObservation
 from app.models.index_series import IndexSeries
+from app.models.revision_result import RevisionResult
 from app.services.revision_calculation_v2 import get_strict_index_observation
 from app.services.revision_plan_service import generate_comparison_periods
 
@@ -118,6 +119,9 @@ def test_report_v2_uses_selected_cycle_periods_and_amount(db):
         assert indices["synthetic_index_base"] is None
         assert indices["synthetic_index_comparison"] is None
     finally:
+        db.query(RevisionResult).filter(RevisionResult.case_id == case.id).delete(
+            synchronize_session=False
+        )
         db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
             synchronize_session=False
         )
@@ -372,6 +376,9 @@ def test_report_v2_uncalculated_cycle_preserves_plan_series_components(db):
         assert indices_sec["synthetic_index_base"] is None
         assert indices_sec["synthetic_index_comparison"] is None
     finally:
+        db.query(RevisionResult).filter(RevisionResult.case_id == case.id).delete(
+            synchronize_session=False
+        )
         db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
             synchronize_session=False
         )
@@ -465,6 +472,9 @@ def test_report_v2_weighted_values_cycle_preserves_components_from_steps(db):
         assert comps[s1]["weight"] == 25.0
         assert comps[s2]["weight"] == 75.0
     finally:
+        db.query(RevisionResult).filter(RevisionResult.case_id == case.id).delete(
+            synchronize_session=False
+        )
         db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
             synchronize_session=False
         )
@@ -481,4 +491,107 @@ def test_report_v2_weighted_values_cycle_preserves_components_from_steps(db):
         db.query(IndexSeries).filter(IndexSeries.id.in_([s1, s2])).delete(
             synchronize_session=False
         )
+        db.commit()
+
+
+def test_non_works_plurimensile_frequency_plan_uses_point_mode(db):
+    import json
+    import uuid
+    from app.models.case_file import CaseFile
+    from app.models.contract_context import ContractContext
+    from app.models.revision_cycle import RevisionCycle
+    from app.models.revision_plan import RevisionPlan, RevisionPlanSeries
+    from app.models.wizard_answer import WizardAnswer
+    from app.services.revision_plan_service import (
+        calculate_cycle,
+        resolve_plan_averaging_mode,
+    )
+
+    uid = uuid.uuid4().hex[:6]
+    sid = f"TEST_SRV_{uid}"
+    db.add(IndexSeries(id=sid, name="Serie Servizi", source="ISTAT", frequency="M"))
+    db.flush()
+    # Solo base (2025-01) e confronto trimestrale (2025-04): nessun mese intermedio
+    db.add_all([
+        IndexObservation(
+            series_id=sid, ref_period=date(2025, 1, 1), value=100.0, is_definitive=True
+        ),
+        IndexObservation(
+            series_id=sid, ref_period=date(2025, 4, 1), value=106.0, is_definitive=True
+        ),
+    ])
+
+    case = CaseFile(title="Test services quarterly point mode")
+    db.add(case)
+    db.flush()
+    db.add(ContractContext(case_id=case.id, contract_type="services"))
+    # Anche se lo stato wizard legacy contenesse plurimensile_mean, servizi resta point
+    db.add(
+        WizardAnswer(
+            case_id=case.id,
+            step=0,
+            field_key="wizard_v2_state",
+            field_value=json.dumps({"averaging_mode": "plurimensile_mean"}),
+        )
+    )
+    plan = RevisionPlan(
+        case_id=case.id,
+        frequency="quarterly",
+        anchor_period=date(2025, 1, 1),
+        first_comparison_period=date(2025, 4, 1),
+        next_comparison_period=date(2025, 4, 1),
+        status="active",
+    )
+    db.add(plan)
+    db.flush()
+    db.add(RevisionPlanSeries(plan_id=plan.id, series_id=sid, weight=100.0))
+    cyc = RevisionCycle(
+        plan_id=plan.id,
+        case_id=case.id,
+        sequence_no=1,
+        base_period=date(2025, 1, 1),
+        comparison_period=date(2025, 4, 1),
+        amount=100000.0,
+        status="planned",
+    )
+    db.add(cyc)
+    db.commit()
+
+    try:
+        assert resolve_plan_averaging_mode(db, plan, case.id) == "point"
+        out = calculate_cycle(
+            db,
+            cyc,
+            indices_config={"type": "single", "single_series_id": sid},
+        )
+        assert out["status"] == "calculated"
+        assert out["result"]["averaging_mode"] == "point"
+        assert out["result"]["variation_percent"] == 6.0
+    finally:
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).update(
+            {RevisionCycle.result_id: None}, synchronize_session=False
+        )
+        db.query(RevisionResult).filter(RevisionResult.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionCycle).filter(RevisionCycle.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlanSeries).filter(RevisionPlanSeries.plan_id == plan.id).delete(
+            synchronize_session=False
+        )
+        db.query(RevisionPlan).filter(RevisionPlan.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(WizardAnswer).filter(WizardAnswer.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(ContractContext).filter(ContractContext.case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(CaseFile).filter(CaseFile.id == case.id).delete(synchronize_session=False)
+        db.query(IndexObservation).filter(IndexObservation.series_id == sid).delete(
+            synchronize_session=False
+        )
+        db.query(IndexSeries).filter(IndexSeries.id == sid).delete(synchronize_session=False)
         db.commit()
