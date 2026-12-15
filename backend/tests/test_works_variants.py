@@ -394,10 +394,8 @@ def test_variants_art7_c2_preserves_approved_and_updates_subsequent_tabella_b(cl
             ).status_code
             == 409
         )
-        assert (
-            client.delete(f"/api/v1/cases/{case_id}/works-variants/{var1_id}").status_code
-            == 409
-        )
+        delete_resp = client.delete(f"/api/v1/cases/{case_id}/works-variants/{var1_id}")
+        assert delete_resp.status_code == 409
 
         # SAL #3 con override esplicito a Originaria nonostante approval_date <= period_start
         r_s3 = client.post(
