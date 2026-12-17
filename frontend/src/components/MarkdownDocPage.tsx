@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { annotateCrossRefsHtml, buildCrossRefIndex, type CrossRefEntry, type CrossRefIndex } from '../utils/dlgsCrossRefs'
 
 function escapeHtml(text: string) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -81,13 +83,35 @@ function getSearchMatches(md: string, query: string) {
   return snippets
 }
 
-function renderMarkdown(md: string, query = ''): string {
+function renderMarkdown(md: string, query = '', crossRefIndex?: CrossRefIndex): string {
   const lines = md.split('\n')
   const html: string[] = []
   let inTable = false
   let tableRows: string[] = []
   let tableHeaders: string[] = []
   let tableAligns: string[] = []
+  let activeList: 'ul' | 'ol' | null = null
+  let currentArt: number | null = null
+  let currentComma: number | null = null
+  let inTablesSection = false
+
+  function openList(type: 'ul' | 'ol', startNum?: number) {
+    if (activeList === type) return
+    flushList()
+    activeList = type
+    if (type === 'ol') {
+      const startAttr = startNum && startNum !== 1 ? ` start="${startNum}"` : ''
+      html.push(`<ol${startAttr} style="margin:0.4em 0;padding-left:28px;color:var(--color-text-secondary);font-size:13px;list-style-type:decimal">`)
+    } else {
+      html.push(`<ul style="margin:0.4em 0;padding-left:24px;color:var(--color-text-secondary);font-size:13px">`)
+    }
+  }
+
+  function flushList() {
+    if (!activeList) return
+    html.push(activeList === 'ol' ? '</ol>' : '</ul>')
+    activeList = null
+  }
 
   function flushTable() {
     if (!tableRows.length) return
@@ -154,6 +178,13 @@ function renderMarkdown(md: string, query = ''): string {
     })
     t = t.replace(new RegExp(`${ESC}C(\\d+)${ESC}`, 'g'), (_m, idx: string) => codeTokens[Number(idx)] ?? '')
     return t
+  }
+  function formatText(text: string, options?: { skipCrossRefs?: boolean }): string {
+    let formatted = inlineFormat(text)
+    if (crossRefIndex && !options?.skipCrossRefs) {
+      formatted = annotateCrossRefsHtml(formatted, crossRefIndex, currentArt, currentComma)
+    }
+    return query.trim() ? highlightHtmlText(formatted, query) : formatted
   }
   // Sostituzioni per il rendering delle formule (Allegato II.2-bis).
   const FORMULA_MOJIBAKE: Array<[string, string]> = [
@@ -229,6 +260,7 @@ function renderMarkdown(md: string, query = ''): string {
 
     if (line.trimStart().startsWith('|') && line.trimEnd().endsWith('|')) {
       if (!inTable) {
+        flushList()
         inTable = true
         tableHeaders = line.split('|').slice(1, -1).map(s => s.trim())
         continue
@@ -243,6 +275,7 @@ function renderMarkdown(md: string, query = ''): string {
     }
 
     if (/^#{1,4}\s/.test(line)) {
+      flushList()
       const level = line.match(/^(#+)/)![1].length
       const text = line.replace(/^#+\s*/, '')
       const renderedText = query.trim() ? highlightHtmlText(inlineFormat(text), query) : inlineFormat(text)
@@ -251,6 +284,7 @@ function renderMarkdown(md: string, query = ''): string {
     }
 
     if (/^---+\s*$/.test(line.trim())) {
+      flushList()
       html.push('<hr style="margin:1em 0;border:none;border-top:2px solid var(--color-border-light)">')
       continue
     }
@@ -259,6 +293,7 @@ function renderMarkdown(md: string, query = ''): string {
     {
       const imgOnly = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)\s*$/)
       if (imgOnly) {
+        flushList()
         const src = normalizeImgSrc(imgOnly[2]).replace(/"/g, '&quot;')
         const alt = escapeHtml(imgOnly[1]).replace(/"/g, '&quot;')
         html.push(`<figure class="md-figure"><img src="${src}" alt="${alt}" loading="lazy" /></figure>`)
@@ -267,53 +302,87 @@ function renderMarkdown(md: string, query = ''): string {
     }
 
     if (/^\s*[-*]\s/.test(line)) {
+      openList('ul')
       const text = line.replace(/^\s*[-*]\s+/, '')
-      const renderedText = query.trim() ? highlightHtmlText(inlineFormat(text), query) : inlineFormat(text)
+      const renderedText = formatText(text)
       html.push(`<li style="margin:2px 0;color:var(--color-text-secondary)">${renderedText}</li>`)
       continue
     }
 
-    if (/^\s*\d+\.\s/.test(line)) {
-      const text = line.replace(/^\s*\d+\.\s+/, '')
-      const anchorId = tabellaAnchorId(line.trim())
+    const olMatch = line.match(/^\s*(\d+)\.\s+([\s\S]*)$/)
+    if (olMatch) {
+      const num = Number(olMatch[1])
+      const text = olMatch[2]
+      if (activeList === 'ol' && num === 1) {
+        flushList()
+      }
+      openList('ol', num)
+      if (currentArt !== null && !inTablesSection) {
+        currentComma = num
+      }
+      const anchorId = tabellaAnchorId(line.trim()) ?? (currentArt !== null && !inTablesSection ? `art-${currentArt}-c-${num}` : null)
       const idAttr = anchorId ? ` id="${anchorId}"` : ''
-      const renderedText = query.trim() ? highlightHtmlText(inlineFormat(text), query) : inlineFormat(text)
-      html.push(`<li${idAttr} style="margin:2px 0;color:var(--color-text-secondary)">${renderedText}</li>`)
+      const renderedText = formatText(text)
+      html.push(`<li value="${num}"${idAttr} style="margin:2px 0;color:var(--color-text-secondary)">${renderedText}</li>`)
       continue
     }
 
     if (line.trimStart().startsWith('> ')) {
+      flushList()
       const text = line.replace(/^>\s*/, '')
-      const renderedText = query.trim() ? highlightHtmlText(inlineFormat(text), query) : inlineFormat(text)
+      const renderedText = formatText(text)
       html.push(`<blockquote style="margin:0.5em 0;padding:8px 14px;border-left:3px solid var(--color-primary);color:var(--color-text-secondary);font-size:13px">${renderedText}</blockquote>`)
       continue
     }
 
     if (line.trim().startsWith('```')) {
+      flushList()
       continue
     }
     // Formule/equazioni: blocco dedicato
     if (isEquationLine(line)) {
+      flushList()
       html.push(`<div class="formula">${formulaHtml(line.trim())}</div>`)
       continue
     }
 
-    const pAnchor = /^\*\*TABELLA B\*\*$/i.test(line.trim())
+    flushList()
+    const trimmedLine = line.trim()
+    const artTitleMatch = trimmedLine.match(/^\*\*Articolo\s+(\d+)\.?\*\*$/)
+    if (artTitleMatch) {
+      inTablesSection = false
+      currentArt = Number(artTitleMatch[1])
+      currentComma = null
+    } else if (/^\*\*TABELLA\s+[A-D]\*\*$/i.test(trimmedLine)) {
+      inTablesSection = true
+      currentArt = null
+      currentComma = null
+    }
+
+    const lettMatch = !inTablesSection && currentArt !== null && currentComma !== null
+      ? trimmedLine.match(/^([a-z])\)\s+/)
+      : null
+
+    const pAnchor = /^\*\*TABELLA B\*\*$/i.test(trimmedLine)
       ? ' id="tabella-b"'
-      : /^\*\*TABELLA C\*\*$/i.test(line.trim())
+      : /^\*\*TABELLA C\*\*$/i.test(trimmedLine)
       ? ' id="tabella-c"'
-      : /^\*\*TABELLA A\*\*$/i.test(line.trim())
+      : /^\*\*TABELLA A\*\*$/i.test(trimmedLine)
       ? ' id="tabella-a"'
+      : artTitleMatch
+      ? ` id="art-${artTitleMatch[1]}"`
+      : lettMatch
+      ? ` id="art-${currentArt}-c-${currentComma}-${lettMatch[1]}"`
       : ''
-    const renderedText = query.trim() ? highlightHtmlText(inlineFormat(line), query) : inlineFormat(line)
+    const renderedText = formatText(line, { skipCrossRefs: !!artTitleMatch })
     html.push(`<p${pAnchor} style="margin:0.4em 0;line-height:1.8;color:var(--color-text-secondary);font-size:13px">${renderedText}</p>`)
   }
 
   if (inTable) flushTable()
+  flushList()
 
   const finalHtml = html.join('\n')
   return finalHtml
-    .replace(/((?:<li[^>]*>.*?<\/li>\n?)+)/g, '<ul style="margin:0.4em 0;padding-left:24px;color:var(--color-text-secondary);font-size:13px">$1</ul>')
     .replace(/<p[^>]*>\s*<\/p>/g, '')
 }
 
@@ -322,10 +391,54 @@ export interface QuickNavLink {
   href: string
 }
 
-export default function MarkdownDocPage({ src, searchPlaceholder, quickNav }: { src: string; searchPlaceholder: string; quickNav?: QuickNavLink[] }) {
+export default function MarkdownDocPage({
+  src,
+  searchPlaceholder,
+  quickNav,
+  enableCrossRefs = false,
+}: {
+  src: string
+  searchPlaceholder: string
+  quickNav?: QuickNavLink[]
+  enableCrossRefs?: boolean
+}) {
   const [content, setContent] = useState('')
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
+  const [tooltip, setTooltip] = useState<{ entries: CrossRefEntry[]; rect: DOMRect } | null>(null)
+  const [tooltipPos, setTooltipPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null)
+  const tooltipRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!tooltip) {
+      setTooltipPos(null)
+      return
+    }
+    const onScroll = () => setTooltip(null)
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true })
+    return () => window.removeEventListener('scroll', onScroll, { capture: true })
+  }, [tooltip])
+
+  useLayoutEffect(() => {
+    if (!tooltip || !tooltipRef.current) return
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const margin = 12
+    const gap = 8
+    const tipRect = tooltipRef.current.getBoundingClientRect()
+    const tipW = tipRect.width
+    const spaceBelow = vh - tooltip.rect.bottom - margin - gap
+    const spaceAbove = tooltip.rect.top - margin - gap
+    const placeBelow = spaceBelow >= tipRect.height || spaceBelow >= spaceAbove
+    const maxHeight = Math.max(100, Math.min(280, placeBelow ? spaceBelow : spaceAbove))
+    const effectiveH = Math.min(tipRect.height, maxHeight)
+    const rawTop = placeBelow
+      ? tooltip.rect.bottom + gap
+      : tooltip.rect.top - gap - effectiveH
+    const top = Math.max(margin, Math.min(rawTop, vh - effectiveH - margin))
+    const left = Math.max(margin, Math.min(tooltip.rect.left, vw - tipW - margin))
+    setTooltipPos({ left, top, maxHeight })
+  }, [tooltip])
 
   useEffect(() => {
     setLoading(true)
@@ -340,9 +453,14 @@ export default function MarkdownDocPage({ src, searchPlaceholder, quickNav }: { 
 
   const normalizedQuery = query.trim()
 
+  const crossRefIndex = useMemo(() => {
+    if (!enableCrossRefs || !content) return undefined
+    return buildCrossRefIndex(content)
+  }, [enableCrossRefs, content])
+
   const rendered = useMemo(() => {
     if (!content) return ''
-    let html = renderMarkdown(content, normalizedQuery)
+    let html = renderMarkdown(content, normalizedQuery, crossRefIndex)
     if (quickNav?.length) {
       const nav = `<nav class="doc-quicknav" aria-label="Collegamenti rapidi">` +
         quickNav.map(l => `<a href="${l.href.replace(/"/g, '&quot;')}">${escapeHtml(l.label)}</a>`).join('') +
@@ -351,7 +469,35 @@ export default function MarkdownDocPage({ src, searchPlaceholder, quickNav }: { 
       html = html.replace(/<\/h[1-4]>/, m => `${m}\n${nav}`)
     }
     return html
-  }, [content, normalizedQuery, quickNav])
+  }, [content, normalizedQuery, quickNav, crossRefIndex])
+
+  const showTooltipForTarget = (target: EventTarget | null) => {
+    if (!crossRefIndex || !(target instanceof Element)) return
+    const el = target.closest('.xref')
+    if (!el) return
+    const rawIds = el.getAttribute('data-xref')
+    if (!rawIds) return
+    const entries = rawIds
+      .split('|')
+      .map(id => crossRefIndex.entries.get(id))
+      .filter((e): e is CrossRefEntry => !!e)
+    if (entries.length === 0) return
+    setTooltip({ entries, rect: el.getBoundingClientRect() })
+  }
+
+  const jumpToCrossRef = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return
+    const el = target.closest('.xref')
+    if (!el) return
+    const firstId = el.getAttribute('data-xref')?.split('|')[0]
+    if (!firstId) return
+    const dest = document.getElementById(firstId)
+    if (!dest) return
+    dest.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    dest.classList.remove('xref-target-flash')
+    void (dest as HTMLElement).offsetWidth
+    dest.classList.add('xref-target-flash')
+  }
 
   const searchMatches = useMemo(() => {
     return getSearchMatches(content, normalizedQuery)
@@ -397,6 +543,30 @@ export default function MarkdownDocPage({ src, searchPlaceholder, quickNav }: { 
         .formula .sigma sup { position: absolute; top: -0.7em; left: 0.35em; font-size: 0.55em; font-style: normal; }
         .formula .sigma sub { position: absolute; bottom: -0.7em; left: 0.35em; font-size: 0.55em; font-style: normal; }
         .formula sub, .formula sup { font-style: normal; }
+        .xref { color: var(--color-primary); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; border-radius: 3px; padding: 0 1px; }
+        .xref:hover, .xref:focus-visible { background: rgba(37, 99, 235, 0.12); outline: none; }
+        .xref-target-flash { animation: xrefFlash 2s ease-out; }
+        @keyframes xrefFlash { 0% { background: rgba(255, 204, 0, 0.38); border-radius: 6px; } 100% { background: transparent; } }
+        .xref-tooltip {
+          position: fixed;
+          z-index: 1000;
+          max-width: min(480px, calc(100vw - 24px));
+          max-height: 280px;
+          overflow-y: auto;
+          background: var(--color-bg-card);
+          border: 1px solid var(--color-border);
+          border-radius: 10px;
+          padding: 10px 14px;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+          color: var(--color-text-secondary);
+          font-size: 12.5px;
+          line-height: 1.55;
+          pointer-events: none;
+        }
+        .xref-tooltip-title { font-weight: 700; color: var(--color-primary); margin-bottom: 4px; font-size: 12px; }
+        .xref-tooltip-body { white-space: pre-line; }
+        .xref-tooltip-item + .xref-tooltip-item { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border-light); }
+        .xref-tooltip-hint { margin-top: 6px; font-size: 11px; color: var(--color-text-muted); }
       `}</style>
 
       <div className="search-shell">
@@ -434,7 +604,71 @@ export default function MarkdownDocPage({ src, searchPlaceholder, quickNav }: { 
         </div>
       )}
 
-      <div dangerouslySetInnerHTML={{ __html: rendered }} />
+      <div
+        dangerouslySetInnerHTML={{ __html: rendered }}
+        onMouseOver={(e) => showTooltipForTarget(e.target)}
+        onMouseOut={(e) => {
+          if (!(e.relatedTarget instanceof Element) || !e.relatedTarget.closest('.xref')) {
+            setTooltip(null)
+          }
+        }}
+        onFocus={(e) => showTooltipForTarget(e.target)}
+        onBlur={() => setTooltip(null)}
+        onClick={(e) => jumpToCrossRef(e.target)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            setTooltip(null)
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            if (e.target instanceof Element && e.target.closest('.xref')) {
+              e.preventDefault()
+              jumpToCrossRef(e.target)
+            }
+          }
+        }}
+      />
+
+      {tooltip && createPortal(
+        <div
+          ref={tooltipRef}
+          className="xref-tooltip"
+          role="tooltip"
+          style={{
+            left: tooltipPos?.left ?? -9999,
+            top: tooltipPos?.top ?? -9999,
+            maxHeight: tooltipPos?.maxHeight ?? 280,
+            visibility: tooltipPos ? 'visible' : 'hidden',
+            position: 'fixed',
+            zIndex: 1000,
+            maxWidth: 'min(480px, calc(100vw - 24px))',
+            overflowY: 'auto',
+            background: 'var(--color-bg-card)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 10,
+            padding: '10px 14px',
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.18)',
+            color: 'var(--color-text-secondary)',
+            fontSize: 12.5,
+            lineHeight: 1.55,
+            pointerEvents: 'none',
+          }}
+        >
+          {tooltip.entries.map((entry, idx) => (
+            <div
+              key={entry.id}
+              style={idx > 0 ? { marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--color-border-light)' } : undefined}
+            >
+              <div style={{ fontWeight: 700, color: 'var(--color-primary)', marginBottom: 4, fontSize: 12 }}>
+                {entry.title}
+              </div>
+              <div style={{ whiteSpace: 'pre-line' }}>{entry.body}</div>
+            </div>
+          ))}
+          <div style={{ marginTop: 6, fontSize: 11, color: 'var(--color-text-muted)' }}>
+            Clicca per andare al riferimento
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   )
 }

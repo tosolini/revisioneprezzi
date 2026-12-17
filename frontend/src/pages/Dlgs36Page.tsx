@@ -8,5 +8,12 @@ const DLGS36_QUICK_NAV = [
 ]
 
 export default function Dlgs36Page() {
-  return <MarkdownDocPage src="/dlgs36-2023.md" searchPlaceholder="Cerca nel testo della legge..." quickNav={DLGS36_QUICK_NAV} />
+  return (
+    <MarkdownDocPage
+      src="/dlgs36-2023.md"
+      searchPlaceholder="Cerca nel testo della legge..."
+      quickNav={DLGS36_QUICK_NAV}
+      enableCrossRefs
+    />
+  )
 }
