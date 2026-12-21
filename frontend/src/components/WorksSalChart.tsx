@@ -209,7 +209,6 @@ export default function WorksSalChart({
       >
         {ticks.map((t, i) => {
           const y = yForValue(t)
-          const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
 
   return (
             <g key={i}>
