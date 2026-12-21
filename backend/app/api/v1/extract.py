@@ -22,6 +22,10 @@ STEP_KEYS: dict[int, set[str]] = {
         "duration_months",
         "contract_amount_total",
         "amount_subject_to_revision",
+        "base_works_amount",
+        "safety_costs_psc",
+        "tender_discount_percent",
+        "determina_reference",
     },
     3: {"cpv_primary"},
 }
@@ -76,6 +80,10 @@ def extract_document(case_id: UUID, file: UploadFile = File(...), db: Session = 
         "data_inizio": "execution_start_date",
         "data_fine": "contract_end_date",
         "operatore_economico": "operatore_economico",
+        "importo_lavori_base_gara": "base_works_amount",
+        "oneri_sicurezza": "safety_costs_psc",
+        "ribasso_percent": "tender_discount_percent",
+        "determina_a_contrarre": "determina_reference",
     }
     for parser_key, wizard_key in field_map.items():
         val = fields.get(parser_key)

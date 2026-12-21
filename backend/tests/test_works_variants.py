@@ -515,6 +515,36 @@ def test_variants_with_tabella_c_qualitative_and_issal_breakdown(client, db):
         assert sal["project_variation_percent"] == 6.0
         assert sal["variation_percent"] == 8.8
         assert sal["revision_amount"] == 5220.0
+
+        # Tabella C: vieta espunzione TOL o peso 0% sia in quantitativa che in qualitativa
+        r_qual_drop = client.post(
+            f"/api/v1/cases/{case_id}/works-variants",
+            json={
+                "label": "Qualitativa illegittima drop TOL",
+                "variant_type": "qualitative",
+                "approval_date": "2026-03-15",
+                "tol_selections": [
+                    {"code": tol_a, "weight": 60.0},
+                    {"code": tol_c, "weight": 40.0},
+                ],
+            },
+        )
+        assert r_qual_drop.status_code == 400
+
+        r_quant_zero = client.post(
+            f"/api/v1/cases/{case_id}/works-variants",
+            json={
+                "label": "Quantitativa illegittima peso zero",
+                "variant_type": "quantitative",
+                "approval_date": "2026-03-15",
+                "tol_selections": [
+                    {"code": tol_a, "weight": 60.0},
+                    {"code": tol_b, "weight": 0.0},
+                    {"code": tol_c, "weight": 40.0},
+                ],
+            },
+        )
+        assert r_quant_zero.status_code == 400
     finally:
         if case_id:
             client.delete(f"/api/v1/cases/{case_id}")

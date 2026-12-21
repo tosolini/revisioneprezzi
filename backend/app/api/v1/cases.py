@@ -13,6 +13,7 @@ from app.models.contract_context import ContractContext
 from app.models.revision_cycle import RevisionCycle
 from app.models.revision_result import RevisionResult
 from app.models.wizard_answer import WizardAnswer
+from app.models.works_cme import WorksCmeItem
 from app.models.works_sal import WorksSal
 from app.schemas.case import CaseCreate, CaseListResponse, CaseResponse, CaseUpdate
 
@@ -93,6 +94,9 @@ def _delete_cases(db: Session, cases: list[CaseFile]) -> None:
     )
     db.query(WorksSal).filter(WorksSal.case_id.in_(case_ids)).update(
         {WorksSal.result_id: None, WorksSal.variant_id: None}, synchronize_session=False
+    )
+    db.query(WorksCmeItem).filter(WorksCmeItem.case_id.in_(case_ids)).delete(
+        synchronize_session=False
     )
     db.query(RevisionResult).filter(RevisionResult.case_id.in_(case_ids)).update(
         {RevisionResult.cycle_id: None, RevisionResult.works_sal_id: None},

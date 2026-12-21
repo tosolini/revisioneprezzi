@@ -6,15 +6,20 @@ from sqlalchemy.orm import Session
 from app.models.contract_context import ContractContext
 
 
-def _new_case(client: TestClient) -> str:
-    resp = client.post("/api/v1/cases", json={"title": "Unified test"})
+def _new_case(client: TestClient, label: str, track_case=None) -> str:
+    resp = client.post("/api/v1/cases", json={"title": f"[TEST] wizard_unified - {label}"})
     assert resp.status_code == 201
-    return resp.json()["id"]
+    cid = resp.json()["id"]
+    if track_case is not None:
+        track_case(cid)
+    return cid
 
 
-def test_legacy_contract_type_canonicalized_and_synced(client: TestClient, db: Session):
+def test_legacy_contract_type_canonicalized_and_synced(
+    client: TestClient, db: Session, track_case
+):
     """PUT con forma legacy `service` → blob canonico + specchio ContractContext."""
-    case_id = _new_case(client)
+    case_id = _new_case(client, "normalizzazione legacy service", track_case)
     resp = client.put(
         f"/api/v1/cases/{case_id}/wizard-v2",
         json={
@@ -46,9 +51,9 @@ def test_legacy_contract_type_canonicalized_and_synced(client: TestClient, db: S
     assert contract.duration_months == 12
 
 
-def test_blob_values_win_over_projections(client: TestClient, db: Session):
+def test_blob_values_win_over_projections(client: TestClient, db: Session, track_case):
     """Gap-fill: i valori del blob non sono mai sovrascritti dal fallback."""
-    case_id = _new_case(client)
+    case_id = _new_case(client, "priorita blob su proiezioni", track_case)
     client.put(
         f"/api/v1/cases/{case_id}/wizard-v2",
         json={
@@ -69,9 +74,9 @@ def test_blob_values_win_over_projections(client: TestClient, db: Session):
     assert body["state"]["duration_months"] is None
 
 
-def test_practice_meta_and_report_keys(client: TestClient, db: Session):
+def test_practice_meta_and_report_keys(client: TestClient, db: Session, track_case):
     """KV step 0 lotto/operatore → report S1; date/flag → S1/S3, null se assenti."""
-    case_id = _new_case(client)
+    case_id = _new_case(client, "meta pratica e chiavi report", track_case)
     resp = client.put(
         f"/api/v1/cases/{case_id}/practice-meta",
         json={"lotto": "Lotto 2", "operatore_economico": "ACME S.p.A."},
@@ -104,9 +109,9 @@ def test_practice_meta_and_report_keys(client: TestClient, db: Session):
     assert by_title["Importi e Date"]["contract_end_date"] == "2025-06-30"
     assert by_title["Importi e Date"]["duration_months"] == 12
 
-def test_s6_calc_keys_single_and_multi(client: TestClient, db: Session):
+def test_s6_calc_keys_single_and_multi(client: TestClient, db: Session, track_case):
     """S6 espone passi+excess/recognition (singolo) e righe per-componente (multi)."""
-    case_id = _new_case(client)
+    case_id = _new_case(client, "chiavi calcolo S6 singolo e multi", track_case)
     steps = [
         {"step": 0, "description": "Parametri normativi applicabili",
          "details": {"tipo_contratto": "services", "soglia_attivazione": "5.0%",
@@ -140,7 +145,7 @@ def test_s6_calc_keys_single_and_multi(client: TestClient, db: Session):
     assert s6["formula_steps"][2]["formula"] == "((I_confronto - I_base) / I_base) × 100"
     assert s6["components"] is None
 
-    multi_id = _new_case(client)
+    multi_id = _new_case(client, "chiavi calcolo S6 multi-componente", track_case)
     blob = {
         "current_step": 5,
         "contract_type": "services",
@@ -166,3 +171,64 @@ def test_s6_calc_keys_single_and_multi(client: TestClient, db: Session):
         {"description": "Forniture", "amount": 40000.0,
          "variation_percent": 4.5, "revision_amount": 500.0},
     ]
+
+
+def test_completed_case_reopens_to_draft_only_on_data_change(
+    client: TestClient, db: Session, track_case
+):
+    """Una pratica chiusa resta completed se si scorre il wizard senza modifiche,
+    torna draft alla prima modifica dati e torna completed al passo 5."""
+    case_id = _new_case(client, "riapertura condizionata a modifiche", track_case)
+    base_payload = {
+        "current_step": 5,
+        "contract_type": "services",
+        "amount": 50000.0,
+        "base_period": "2024-01-01",
+        "comparison_period": "2025-01-01",
+        "averaging_mode": "point",
+        "result": {"variation_percent": 6.0, "revision_amount": 400.0},
+    }
+    resp = client.put(f"/api/v1/cases/{case_id}/wizard-v2", json=base_payload)
+    assert resp.status_code == 200
+    case_data = client.get(f"/api/v1/cases/{case_id}").json()
+    assert case_data["status"] == "completed"
+    assert case_data["current_step"] == 5
+
+    # Navigazione allo step 2 senza alcuna modifica ai dati -> resta completed, step 5.
+    no_change = dict(base_payload, current_step=2, averaging_mode=None)
+    resp_nc = client.put(f"/api/v1/cases/{case_id}/wizard-v2", json=no_change)
+    assert resp_nc.status_code == 200
+    assert resp_nc.json()["changed"] is False
+    assert resp_nc.json()["case_status"] == "completed"
+
+    case_after_nc = client.get(f"/api/v1/cases/{case_id}").json()
+    assert case_after_nc["status"] == "completed"
+    assert case_after_nc["current_step"] == 5
+
+    # Modifica di un campo dati (amount) allo step 3 -> passa a draft, step 3.
+    changed = dict(base_payload, current_step=3, amount=60000.0)
+    resp_ch = client.put(f"/api/v1/cases/{case_id}/wizard-v2", json=changed)
+    assert resp_ch.status_code == 200
+    assert resp_ch.json()["changed"] is True
+    assert resp_ch.json()["case_status"] == "draft"
+
+    case_after_ch = client.get(f"/api/v1/cases/{case_id}").json()
+    assert case_after_ch["status"] == "draft"
+    assert case_after_ch["current_step"] == 3
+
+    # Nuovo calcolo allo step 5 -> torna completed, step 5 con dati aggiornati.
+    final_payload = dict(
+        changed,
+        current_step=5,
+        result={"variation_percent": 6.0, "revision_amount": 480.0},
+    )
+    resp_final = client.put(f"/api/v1/cases/{case_id}/wizard-v2", json=final_payload)
+    assert resp_final.status_code == 200
+    assert resp_final.json()["case_status"] == "completed"
+
+    case_final = client.get(f"/api/v1/cases/{case_id}").json()
+    assert case_final["status"] == "completed"
+    assert case_final["current_step"] == 5
+    wiz_final = client.get(f"/api/v1/cases/{case_id}/wizard-v2").json()
+    assert wiz_final["state"]["amount"] == 60000.0
+    assert wiz_final["state"]["result"]["revision_amount"] == 480.0

@@ -153,6 +153,8 @@ export default function Dashboard() {
             fields['cpv_primary'] != null && String(fields['cpv_primary']).trim() !== '' ||
             fields['cpv'] != null && String(fields['cpv']).trim() !== '' ||
             fields['importo_complessivo'] != null && String(fields['importo_complessivo']).trim() !== '' ||
+            fields['importo_lavori_base_gara'] != null && String(fields['importo_lavori_base_gara']).trim() !== '' ||
+            fields['determina_a_contrarre'] != null && String(fields['determina_a_contrarre']).trim() !== '' ||
             fields['cig'] != null && String(fields['cig']).trim() !== '' ||
             fields['cup'] != null && String(fields['cup']).trim() !== '' ||
             fields['ente'] != null && String(fields['ente']).trim() !== ''
@@ -221,6 +223,13 @@ export default function Dashboard() {
         cpv_selections: cpvStr ? [{ cpv_code: cpvStr, description: (extractPreview['oggetto'] as string) || undefined }] : [],
         ateco_selections: [],
         amount: amount || 0,
+        base_works_amount: cleanImporto(extractPreview['importo_lavori_base_gara']) || null,
+        safety_costs_psc: cleanImporto(extractPreview['oneri_sicurezza']) || null,
+        tender_discount_percent: cleanImporto(extractPreview['ribasso_percent']) ?? null,
+        determina_reference:
+          typeof extractPreview['determina_a_contrarre'] === 'string' && extractPreview['determina_a_contrarre'].trim()
+            ? extractPreview['determina_a_contrarre'].trim()
+            : null,
         base_period: null,
         comparison_period: null,
         indices_config: null,

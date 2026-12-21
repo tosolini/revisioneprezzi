@@ -13,17 +13,21 @@ def test_health_endpoint(client):
     assert resp.json()["database"] == "ok"
 
 
-def _make_case(client, title="Test case"):
+def _make_case(client, title="[TEST] test_api - pratica generica", track_case=None):
     resp = client.post("/api/v1/cases", json={"title": title})
     assert resp.status_code == 201
-    return resp.json()["id"]
+    cid = resp.json()["id"]
+    if track_case is not None:
+        track_case(cid)
+    return cid
 
 
-def test_create_case(client):
-    cid = _make_case(client)
+def test_create_case(client, track_case):
+    title = "[TEST] test_api - creazione pratica"
+    cid = _make_case(client, title=title, track_case=track_case)
     resp = client.get(f"/api/v1/cases/{cid}")
     assert resp.status_code == 200
-    assert resp.json()["title"] == "Test case"
+    assert resp.json()["title"] == title
 
 
 def test_get_case_not_found(client):
@@ -31,24 +35,27 @@ def test_get_case_not_found(client):
     assert resp.status_code == 404
 
 
-def test_update_case(client):
-    cid = _make_case(client)
-    resp = client.patch(f"/api/v1/cases/{cid}", json={"title": "Updated", "current_step": 3})
+def test_update_case(client, track_case):
+    cid = _make_case(client, title="[TEST] test_api - update pratica", track_case=track_case)
+    resp = client.patch(
+        f"/api/v1/cases/{cid}",
+        json={"title": "[TEST] test_api - update pratica (aggiornata)", "current_step": 3},
+    )
     assert resp.status_code == 200
-    assert resp.json()["title"] == "Updated"
+    assert resp.json()["title"] == "[TEST] test_api - update pratica (aggiornata)"
     assert resp.json()["current_step"] == 3
 
 
 def test_delete_case(client):
-    cid = _make_case(client)
+    cid = _make_case(client, title="[TEST] test_api - delete pratica")
     resp = client.delete(f"/api/v1/cases/{cid}")
     assert resp.status_code == 204
     resp = client.get(f"/api/v1/cases/{cid}")
     assert resp.status_code == 404
 
 
-def test_wizard_save_and_read(client):
-    cid = _make_case(client)
+def test_wizard_save_and_read(client, track_case):
+    cid = _make_case(client, title="[TEST] test_api - salvataggio wizard", track_case=track_case)
     save = client.put(
         f"/api/v1/cases/{cid}/wizard-v2",
         json={"current_step": 2, "contract_type": "services", "amount": 50000.0},
@@ -62,11 +69,11 @@ def test_wizard_save_and_read(client):
     assert body["state"]["current_step"] == 2
 
 
-def test_duplicate_case_preserves_opening_and_step1(client):
+def test_duplicate_case_preserves_opening_and_step1(client, track_case):
     create = client.post(
         "/api/v1/cases",
         json={
-            "title": "Appalto Mensa",
+            "title": "[TEST] test_api - Appalto Mensa (duplicazione)",
             "created_by": "Mario Rossi",
             "cig": "Z12345678A",
             "stazione_appaltante": "Comune Test",
@@ -75,7 +82,7 @@ def test_duplicate_case_preserves_opening_and_step1(client):
         },
     )
     assert create.status_code == 201
-    cid = create.json()["id"]
+    cid = track_case(create.json()["id"])
 
     meta_put = client.put(
         f"/api/v1/cases/{cid}/practice-meta",
@@ -98,8 +105,9 @@ def test_duplicate_case_preserves_opening_and_step1(client):
     dup_resp = client.post(f"/api/v1/cases/{cid}/duplicate")
     assert dup_resp.status_code == 201
     dup = dup_resp.json()
+    track_case(dup["id"])
     assert dup["id"] != cid
-    assert dup["title"] == "Appalto Mensa (copia)"
+    assert dup["title"] == "[TEST] test_api - Appalto Mensa (duplicazione) (copia)"
     assert dup["cig"] == "Z12345678A"
     assert dup["stazione_appaltante"] == "Comune Test"
     assert dup["cup"] == "B12C24000010001"
@@ -118,7 +126,7 @@ def test_duplicate_case_preserves_opening_and_step1(client):
     assert dup_wiz["amount"] == 0.0
 
 
-def test_report_v2_pre_tol_classification(client):
+def test_report_v2_pre_tol_classification(client, track_case):
     db = SessionLocal()
     sid = f"PRETOL_{uuid.uuid4().hex[:6]}"
     db.add(
@@ -134,7 +142,11 @@ def test_report_v2_pre_tol_classification(client):
     db.commit()
     db.close()
 
-    cid = _make_case(client, title="Lavori ante DM 743")
+    cid = _make_case(
+        client,
+        title="[TEST] test_api - classificazione lavori pre-TOL",
+        track_case=track_case,
+    )
     wiz_put = client.put(
         f"/api/v1/cases/{cid}/wizard-v2",
         json={
@@ -162,7 +174,7 @@ def test_report_v2_pre_tol_classification(client):
     assert cls_sec["items"][0]["amount"] == 100000.0
 
 
-def test_report_v2_pre_tol_composite_classification(client):
+def test_report_v2_pre_tol_composite_classification(client, track_case):
     db = SessionLocal()
     sid1 = f"PRETOL_A_{uuid.uuid4().hex[:5]}"
     sid2 = f"PRETOL_B_{uuid.uuid4().hex[:5]}"
@@ -189,7 +201,11 @@ def test_report_v2_pre_tol_composite_classification(client):
     db.commit()
     db.close()
 
-    cid = _make_case(client, title="Lavori ante DM 743 multi-indice")
+    cid = _make_case(
+        client,
+        title="[TEST] test_api - classificazione lavori pre-TOL composito",
+        track_case=track_case,
+    )
     wiz_put = client.put(
         f"/api/v1/cases/{cid}/wizard-v2",
         json={
@@ -224,7 +240,7 @@ def test_report_v2_pre_tol_composite_classification(client):
     assert "Costo costruzione tronco stradale test" in by_code[sid2]["description"]
 
 
-def test_calculate_works_pre_tol_regimes(client):
+def test_calculate_works_pre_tol_regimes(client, track_case):
     from datetime import date
     from app.models.index_observation import IndexObservation
 
@@ -337,7 +353,11 @@ def test_calculate_works_pre_tol_regimes(client):
     assert body_50["revision_amount"] == 9000.0
 
     # 4. Report V2 riflette 5% / 80% per pratica pre-TOL aggiudicata nel 2024-05-01
-    cid = _make_case(client, title="Lavori pre-TOL 2024")
+    cid = _make_case(
+        client,
+        title="[TEST] test_api - regimi lavori pre-TOL 2024",
+        track_case=track_case,
+    )
     wiz_put = client.put(
         f"/api/v1/cases/{cid}/wizard-v2",
         json={
@@ -406,7 +426,7 @@ def test_indices_search(client):
     assert all(h["id"] != sid for h in no_hit.json())
 
 
-def test_calculate_endpoint(client):
+def test_calculate_endpoint(client, track_case):
     db = SessionLocal()
     sid = f"TST_API_{uuid.uuid4().hex[:6]}"
     db.add(IndexSeries(id=sid, name="API Test", source="TEST"))
@@ -423,7 +443,11 @@ def test_calculate_endpoint(client):
     db.commit()
     db.close()
 
-    cid = _make_case(client)
+    cid = _make_case(
+        client,
+        title="[TEST] test_api - calcolo v1 singolo",
+        track_case=track_case,
+    )
     resp = client.post(
         "/api/v1/calculate",
         json={
@@ -439,7 +463,7 @@ def test_calculate_endpoint(client):
     assert data["revision_amount"] == 4000.0
 
 
-def test_report_generation(client):
+def test_report_generation(client, track_case):
     db = SessionLocal()
     sid = f"TST_RPT_{uuid.uuid4().hex[:6]}"
     db.add(IndexSeries(id=sid, name="Report Test", source="TEST"))
@@ -456,7 +480,11 @@ def test_report_generation(client):
     db.commit()
     db.close()
 
-    cid = _make_case(client)
+    cid = _make_case(
+        client,
+        title="[TEST] test_api - calcolo v1 singolo",
+        track_case=track_case,
+    )
     client.post(
         "/api/v1/calculate",
         json={

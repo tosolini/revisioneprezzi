@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { formatItCurrency, formatItNumber, formatItPercent } from '../utils/formatters'
 import MonthYearPicker from './MonthYearPicker'
 import SalTolBreakdownInput, {
+  PreviousSalStats,
   ProjectTolOption,
   WorksSalTolBreakdown,
   buildDefaultTolBreakdown,
@@ -22,6 +23,10 @@ export interface WorksSalItem {
   period_end: string
   months_count: number
   amount: number
+  works_net_base_amount?: number | null
+  safety_costs_sal?: number | null
+  accounting_mode?: 'incremental' | 'cumulative' | string
+  dl_activation_date?: string | null
   sal_type: 'monthly' | 'plurimensile' | string
   calculation_method?: 'tabella_b' | 'tabella_c' | string
   tol_breakdown?: WorksSalTolBreakdown | null
@@ -63,7 +68,18 @@ export interface WorksSalSummary {
   case_id: string
   contract_amount?: number | null
   effective_contract_amount?: number | null
+  base_works_amount?: number | null
+  safety_costs_psc?: number | null
+  tender_discount_percent?: number | null
+  psc_allocation_method?: string | null
+  project_weight_basis?: string | null
+  determina_reference?: string | null
+  allegato_i3_max_term_month?: string | null
+  monitoring_cadence?: string | null
+  has_cme_items?: boolean
+  cme_items_count?: number
   award_base_period?: string | null
+  effective_award_base_period?: string | null
   works_pre_tol: boolean
   works_calculation_method?: 'tabella_b' | 'tabella_c' | string
   tabella_c_motivation?: string | null
@@ -176,6 +192,10 @@ export default function WorksSalPanel({
   const [formStart, setFormStart] = useState('')
   const [formEnd, setFormEnd] = useState('')
   const [formAmount, setFormAmount] = useState('')
+  const [formAccountingMode, setFormAccountingMode] = useState<'incremental' | 'cumulative'>('incremental')
+  const [formCumulativeAmount, setFormCumulativeAmount] = useState('')
+  const [formSafetyCostsSal, setFormSafetyCostsSal] = useState<number | null>(null)
+  const [formDlActivationDate, setFormDlActivationDate] = useState('')
   const [formTolBreakdown, setFormTolBreakdown] = useState<WorksSalTolBreakdown | undefined>(undefined)
   const [formVariantChoice, setFormVariantChoice] = useState<string>('auto')
   const [formIsFinal, setFormIsFinal] = useState(false)
@@ -207,12 +227,41 @@ export default function WorksSalPanel({
     () => activeSals.filter(s => (s.status === 'calculated' || s.status === 'approved') && s.comparison_value != null).length,
     [activeSals],
   )
-  const awardBase = summary?.award_base_period || ''
+  const awardBase = summary?.effective_award_base_period || summary?.award_base_period || ''
   const isTabellaC = !summary?.works_pre_tol && summary?.works_calculation_method === 'tabella_c'
   const projectTols = useMemo<ProjectTolOption[]>(
     () => Array.isArray(summary?.project_tols) ? summary.project_tols : [],
     [summary?.project_tols],
   )
+  const previousSalStats = useMemo<PreviousSalStats>(() => {
+    const prior = activeSals.filter(s => !editingSal || s.sequence_no < editingSal.sequence_no)
+    const prevBaseNetByTol: Record<string, number> = {}
+    const prevQtyByCmeId: Record<string, number> = {}
+    let prevSalAmountSum = 0
+    let prevSafetyCostsSum = 0
+    for (const ps of prior) {
+      prevSalAmountSum = Number((prevSalAmountSum + (ps.amount || 0)).toFixed(2))
+      prevSafetyCostsSum = Number((prevSafetyCostsSum + (ps.safety_costs_sal || 0)).toFixed(2))
+      const tb = ps.tol_breakdown as unknown as {
+        items?: Array<{ tol_code?: string; amount_base_net?: number | null; amount?: number | null }>
+        cme_entries?: Array<{ cme_item_id?: string; quantity_period?: number | null }>
+      } | null
+      for (const it of tb?.items || []) {
+        const amt = it.amount_base_net ?? it.amount
+        if (it.tol_code && amt != null) {
+          prevBaseNetByTol[it.tol_code] = Number(((prevBaseNetByTol[it.tol_code] || 0) + amt).toFixed(2))
+        }
+      }
+      for (const ce of tb?.cme_entries || []) {
+        if (ce.cme_item_id && ce.quantity_period != null) {
+          prevQtyByCmeId[ce.cme_item_id] = Number(
+            ((prevQtyByCmeId[ce.cme_item_id] || 0) + ce.quantity_period).toFixed(4),
+          )
+        }
+      }
+    }
+    return { prevSalAmountSum, prevSafetyCostsSum, prevBaseNetByTol, prevQtyByCmeId }
+  }, [activeSals, editingSal])
   const variants = useMemo<WorksVariantItem[]>(
     () => Array.isArray(summary?.variants) ? summary.variants : [],
     [summary?.variants],
@@ -249,6 +298,11 @@ export default function WorksSalPanel({
     }))
   }, [selectedVariantObj, projectTols])
 
+  useEffect(() => {
+    if (!formOpen || !isTabellaC) return
+    setFormTolBreakdown(prev => syncBreakdownWithProjectTols(prev, effectiveFormTols))
+  }, [formOpen, isTabellaC, effectiveFormTols])
+
   const openNewForm = () => {
     const nextSeq = sals.reduce((max, s) => Math.max(max, s.sequence_no), 0) + 1
     const lastActive = activeSals[activeSals.length - 1]
@@ -276,8 +330,16 @@ export default function WorksSalPanel({
     setFormStart(defaultStart)
     setFormEnd(defaultStart)
     setFormAmount(remaining > 0 ? String(remaining) : '')
+    setFormAccountingMode('incremental')
+    setFormCumulativeAmount(remaining > 0 ? String(Number(((summary?.total_sal_amount ?? 0) + remaining).toFixed(2))) : '')
+    setFormSafetyCostsSal(null)
+    setFormDlActivationDate('')
     setFormVariantChoice('auto')
-    setFormTolBreakdown(isTabellaC ? buildDefaultTolBreakdown(defaultAutoTols, 'amounts') : undefined)
+    setFormTolBreakdown(
+      isTabellaC
+        ? buildDefaultTolBreakdown(defaultAutoTols, summary?.has_cme_items ? 'cme_items' : 'amounts')
+        : undefined,
+    )
     setFormIsFinal(false)
     setFormNotes('')
     setFormOpen(true)
@@ -289,6 +351,14 @@ export default function WorksSalPanel({
     setFormStart(sal.period_start)
     setFormEnd(sal.period_end)
     setFormAmount(String(sal.amount))
+    const accMode = sal.accounting_mode === 'cumulative' ? 'cumulative' : 'incremental'
+    setFormAccountingMode(accMode)
+    const priorSum = activeSals
+      .filter(s => s.sequence_no < sal.sequence_no)
+      .reduce((sum, s) => sum + (s.amount || 0), 0)
+    setFormCumulativeAmount(String(Number((priorSum + sal.amount).toFixed(2))))
+    setFormSafetyCostsSal(sal.safety_costs_sal ?? null)
+    setFormDlActivationDate(sal.dl_activation_date ? sal.dl_activation_date.slice(0, 10) : '')
     setFormVariantChoice(
       sal.variant_override
         ? (sal.variant_id || 'origin')
@@ -319,12 +389,20 @@ export default function WorksSalPanel({
   }, [formOpen, formStart, formEnd, activeSals, editingSal])
 
   const monthsCount = formStart && formEnd && formEnd >= formStart ? countMonths(formStart, formEnd) : 0
+  const effPeriodFromCum =
+    formAccountingMode === 'cumulative' && formCumulativeAmount.trim() !== ''
+      ? Number(((parseFloat(formCumulativeAmount) || 0) - previousSalStats.prevSalAmountSum).toFixed(2))
+      : null
+  const amountOk =
+    formAccountingMode === 'cumulative'
+      ? (effPeriodFromCum ?? 0) > 0
+      : (parseFloat(formAmount) || 0) > 0
   const formValid =
     !!formStart &&
     !!formEnd &&
     (!awardBase || formStart >= awardBase) &&
     formEnd >= formStart &&
-    (parseFloat(formAmount) || 0) > 0 &&
+    amountOk &&
     (!isTabellaC || isTolBreakdownValid(formTolBreakdown, effectiveFormTols))
 
   const handleSaveForm = async (e: React.FormEvent) => {
@@ -337,10 +415,18 @@ export default function WorksSalPanel({
         label: formLabel.trim() || undefined,
         period_start: formStart,
         period_end: formEnd,
-        amount: parseFloat(formAmount),
+        accounting_mode: formAccountingMode,
+        safety_costs_sal: formSafetyCostsSal,
+        dl_activation_date: formDlActivationDate.trim() || null,
         is_final: formIsFinal,
         notes: formNotes.trim() || null,
         auto_calculate: true,
+      }
+      if (formAccountingMode === 'cumulative') {
+        payload.cumulative_amount = parseFloat(formCumulativeAmount)
+        if ((effPeriodFromCum ?? 0) > 0) payload.amount = effPeriodFromCum
+      } else {
+        payload.amount = parseFloat(formAmount)
       }
       if (formVariantChoice === 'auto') {
         payload.variant_override = false
@@ -816,24 +902,59 @@ export default function WorksSalPanel({
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
-                Importo SAL maturato (SAL_cp,x €)
+                {formAccountingMode === 'cumulative'
+                  ? 'Importo progressivo cumulato a tutto il SAL (€)'
+                  : 'Importo SAL maturato (SAL_cp,x €)'}
               </label>
-              <input
-                type="number"
-                step="0.01"
-                min={0.01}
-                required
-                value={formAmount}
-                onChange={e => setFormAmount(e.target.value)}
-                placeholder="es. 120000,00"
-                style={{
-                  width: '100%', padding: '9px 11px', borderRadius: 8, border: '1.5px solid var(--color-border)',
-                  background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', fontSize: 13, boxSizing: 'border-box',
-                }}
-              />
-              <div style={{ fontSize: 10.5, color: 'var(--color-text-muted)', marginTop: 3 }}>
-                Comprensivo degli oneri di sicurezza e al lordo di recuperi/trattenute (Tab. B, p. 2 lett. b).
-              </div>
+              {formAccountingMode === 'cumulative' ? (
+                <>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={Number((previousSalStats.prevSalAmountSum + 0.01).toFixed(2))}
+                    required
+                    value={formCumulativeAmount}
+                    onChange={e => {
+                      const v = e.target.value
+                      setFormCumulativeAmount(v)
+                      const delta = Number(((parseFloat(v) || 0) - previousSalStats.prevSalAmountSum).toFixed(2))
+                      if (delta > 0) setFormAmount(String(delta))
+                    }}
+                    placeholder="es. 250000,00"
+                    style={{
+                      width: '100%', padding: '9px 11px', borderRadius: 8, border: '1.5px solid var(--color-border)',
+                      background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', fontSize: 13, boxSizing: 'border-box',
+                    }}
+                  />
+                  <div style={{ fontSize: 10.5, color: 'var(--color-text-info)', marginTop: 3 }}>
+                    SAL prec.: {formatItCurrency(previousSalStats.prevSalAmountSum)} · Quota periodo SAL_cp,x calcolata:{' '}
+                    <strong>{formatItCurrency(effPeriodFromCum)}</strong>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0.01}
+                    required
+                    value={formAmount}
+                    onChange={e => {
+                      setFormAmount(e.target.value)
+                      const tot = Number((previousSalStats.prevSalAmountSum + (parseFloat(e.target.value) || 0)).toFixed(2))
+                      setFormCumulativeAmount(String(tot))
+                    }}
+                    placeholder="es. 120000,00"
+                    style={{
+                      width: '100%', padding: '9px 11px', borderRadius: 8, border: '1.5px solid var(--color-border)',
+                      background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', fontSize: 13, boxSizing: 'border-box',
+                    }}
+                  />
+                  <div style={{ fontSize: 10.5, color: 'var(--color-text-muted)', marginTop: 3 }}>
+                    Comprensivo degli oneri di sicurezza e al lordo di recuperi/trattenute (Tab. B, p. 2 lett. b).
+                  </div>
+                </>
+              )}
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
@@ -897,12 +1018,62 @@ export default function WorksSalPanel({
           )}
 
           {isTabellaC && (
-            <SalTolBreakdownInput
-              projectTols={effectiveFormTols}
-              value={formTolBreakdown}
-              onChange={setFormTolBreakdown}
-              disabled={busy}
-            />
+            <>
+              <SalTolBreakdownInput
+                caseId={caseId}
+                variantId={selectedVariantObj?.id}
+                projectTols={effectiveFormTols}
+                value={formTolBreakdown}
+                onChange={setFormTolBreakdown}
+                disabled={busy}
+                accountingMode={formAccountingMode}
+                onAccountingModeChange={nextMode => {
+                  setFormAccountingMode(nextMode)
+                  if (nextMode === 'cumulative' && formAmount) {
+                    const cum = Number((previousSalStats.prevSalAmountSum + (parseFloat(formAmount) || 0)).toFixed(2))
+                    setFormCumulativeAmount(String(cum))
+                  }
+                }}
+                safetyCostsSal={formSafetyCostsSal}
+                onSafetyCostsSalChange={setFormSafetyCostsSal}
+                tenderDiscountPercent={
+                  selectedVariantObj?.new_tender_discount_percent ?? summary?.tender_discount_percent ?? 0
+                }
+                declaredSalCpx={
+                  formAccountingMode === 'cumulative'
+                    ? (effPeriodFromCum ?? undefined)
+                    : (parseFloat(formAmount) || undefined)
+                }
+                onApplyExpectedSalCpx={expected => {
+                  setFormAccountingMode(prev => {
+                    if (prev === 'cumulative') {
+                      const cum = Number((previousSalStats.prevSalAmountSum + expected).toFixed(2))
+                      setFormCumulativeAmount(String(cum))
+                    }
+                    return prev
+                  })
+                  setFormAmount(String(expected))
+                }}
+                previousStats={previousSalStats}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12 }}>
+                <label style={{ fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                  Data accertamento DL attivazione clausola (Art. 5 c. 2):
+                </label>
+                <input
+                  type="date"
+                  value={formDlActivationDate}
+                  onChange={e => setFormDlActivationDate(e.target.value)}
+                  style={{
+                    padding: '5px 8px',
+                    borderRadius: 7,
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-bg-input)',
+                    fontSize: 12,
+                  }}
+                />
+              </div>
+            </>
           )}
 
           <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>

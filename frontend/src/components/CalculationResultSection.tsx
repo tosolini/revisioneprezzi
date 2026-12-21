@@ -325,7 +325,7 @@ export default function CalculationResultSection({
           >
             {formatItCurrency(data.revision_amount || 0, { signed: true })}
           </p>
-          {data.revision_type && (
+          {(data.revision_type === 'aumento' || data.revision_type === 'diminuzione') && Number(data.revision_amount || 0) !== 0 && (
             <span style={badgeStyle(data.revision_type === 'aumento' ? 'green' : 'red')}>
               {data.revision_type === 'aumento' ? 'AUMENTO' : 'DECURTAZIONE'}
             </span>
@@ -377,9 +377,49 @@ export default function CalculationResultSection({
               {tabellaCActivationText(data.activation_status, data.project_variation_percent, data.variation_percent)}
             </div>
           )}
-          {data.tabella_c_motivation && (
+          {(data.determina_reference || data.tabella_c_motivation) && (
             <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
-              <strong>Determina a contrarre:</strong> {data.tabella_c_motivation}
+              {data.determina_reference && (
+                <span><strong>Estremi determina:</strong> {data.determina_reference} · </span>
+              )}
+              {data.tabella_c_motivation && (
+                <span><strong>Motivazione determina a contrarre:</strong> {data.tabella_c_motivation}</span>
+              )}
+            </div>
+          )}
+          {(data.allegato_i3_max_term_month || data.monitoring_cadence || data.dl_activation_date) && (
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+              {data.allegato_i3_max_term_month && (
+                <span><strong>Base 100 Allegato I.3:</strong> {String(data.allegato_i3_max_term_month).slice(0, 7)}</span>
+              )}
+              {data.monitoring_cadence && (
+                <span><strong>Monitoraggio Art. 3:</strong> {data.monitoring_cadence}</span>
+              )}
+              {data.dl_activation_date && (
+                <span><strong>Accertamento DL (Art. 5 c. 2):</strong> {String(data.dl_activation_date).slice(0, 10)}</span>
+              )}
+            </div>
+          )}
+          {data.dl_activation_note && (
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+              {data.dl_activation_note}
+            </div>
+          )}
+          {data.is_manual_estimate && (
+            <div style={{ padding: '6px 10px', borderRadius: 7, background: '#fffbeb', border: '1px solid #f59e0b', color: '#92400e', fontSize: 11.5, fontWeight: 600 }}>
+              Stima manuale (non analitica): ripartizione percentuale SAL inserita manualmente senza voci CME né importi analitici TOL.
+            </div>
+          )}
+          {data.economic_reconciliation && typeof data.economic_reconciliation === 'object' && (
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
+              <strong>Quadratura economica SAL:</strong> Lavori netti base gara {formatItCurrency(data.economic_reconciliation.total_base_net)} · Ribasso {formatItPercent(data.economic_reconciliation.discount_percent ?? 0, { maxDecimals: 2 })} · Netto contrattuale {formatItCurrency(data.economic_reconciliation.works_contract_net)} + Sicurezza SAL {formatItCurrency(data.economic_reconciliation.safety_costs_sal ?? 0)} = Atteso SAL_cpx {formatItCurrency(data.economic_reconciliation.expected_sal_cpx)}
+              {data.economic_reconciliation.delta != null && ` (Δ ${formatItCurrency(data.economic_reconciliation.delta, { signed: true })})`}
+            </div>
+          )}
+          {Array.isArray(data.cme_entries_detail) && data.cme_entries_detail.length > 0 && (
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
+              <strong>Voci CME contabilizzate nel SAL:</strong> {data.cme_entries_detail.length} voci analitiche
+              {data.accounting_mode === 'cumulative' ? ' (modalità cumulativa progressiva)' : ' (modalità incrementale)'}.
             </div>
           )}
           {Array.isArray(data.active_sal_tol_breakdown?.items) && data.active_sal_tol_breakdown.items.length > 0 && (

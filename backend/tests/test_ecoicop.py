@@ -254,6 +254,7 @@ def test_cpv_mapping_includes_ecoicop_label(client, db):
         db.query(EcoicopCatalog).filter(EcoicopCatalog.ecoicop_code == "105").delete(
             synchronize_session=False
         )
+        db.expire_all()
         _restore_catalog(db, backup)
         if created_assoc:
             db.query(CpvTabellaDAssociation).filter(
@@ -305,4 +306,5 @@ def test_report_series_labels_helper(db):
         db.query(EcoicopCatalog).filter(
             EcoicopCatalog.ecoicop_code.in_(["105", "105091"])
         ).delete(synchronize_session=False)
+        db.expire_all()
         _restore_catalog(db, backup)

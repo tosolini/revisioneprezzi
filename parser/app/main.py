@@ -54,11 +54,24 @@ def apply_patterns(text: str) -> dict:
 def clean_importo(raw: Optional[str]) -> Optional[float]:
     if not raw:
         return None
-    cleaned = raw.replace(".", "").replace(",", ".")
+    s = raw.strip()
+    if "," in s:
+        cleaned = s.replace(".", "").replace(",", ".")
+    elif s.count(".") == 1 and len(s.split(".")[1]) <= 2:
+        cleaned = s
+    else:
+        cleaned = s.replace(".", "")
     try:
         return float(cleaned)
     except ValueError:
         return None
+
+
+def clean_percent(raw: Optional[str]) -> Optional[float]:
+    val = clean_importo(raw)
+    if val is None or val < 0 or val >= 100:
+        return None
+    return round(val, 4)
 
 
 def clean_durata(raw: Optional[str]) -> Optional[int]:
@@ -131,6 +144,10 @@ def build_result(raw_text: str, matched: dict) -> ExtractionResult:
         data_inizio=inizio,
         data_fine=fine,
         operatore_economico=matched.get("operatore_economico"),
+        importo_lavori_base_gara=clean_importo(matched.get("importo_lavori_base_gara")),
+        oneri_sicurezza=clean_importo(matched.get("oneri_sicurezza")),
+        ribasso_percent=clean_percent(matched.get("ribasso_percent")),
+        determina_a_contrarre=matched.get("determina_a_contrarre"),
         raw_text=raw_text,
     )
 

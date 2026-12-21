@@ -283,6 +283,27 @@ function renderIndices(d: AnyRecord): AnyRecord[] {
       out.push({ text: str(d.series_labels[d.series_id]), italics: true, fontSize: 8.5, color: '#6b7280', margin: [0, 0, 0, 8] });
     }
   }
+  if (d.calculation_method === 'tabella_c' && Array.isArray(d.project_components) && d.project_components.length > 0) {
+    out.push({ text: 'Indice sintetico di progetto (IS · tutte le TOL, incluse <= 4%)', style: 'sub', margin: [0, 4, 0, 4] });
+    const pRows = (d.project_components as AnyRecord[]).map(c => {
+      const contribVal = c.contribution_percent !== undefined && c.contribution_percent !== null
+        ? c.contribution_percent
+        : (c.variation_percent != null && c.weight != null
+          ? ((c.weight as number) / 100) * (c.variation_percent as number)
+          : null);
+      const labelPrefix = c.tol_code ? `${str(c.tol_code)} · ` : '';
+      return [
+        `${labelPrefix}${seriesCell(String(c.series_id ?? 'N/A'), d.series_labels)}`,
+        c.weight != null ? formatItPercent(c.weight, { maxDecimals: 2 }) : 'N/A',
+        c.base_value != null ? formatItNumber(c.base_value, { decimals: 2 }) : 'N/A',
+        c.comparison_value != null ? formatItNumber(c.comparison_value, { decimals: 2 }) : 'N/A',
+        c.variation_percent != null ? formatItPercent(c.variation_percent, { decimals: 4, signed: true }) : 'N/A',
+        contribVal != null ? formatItPercent(contribVal, { decimals: 4, signed: true }) : 'N/A',
+      ];
+    });
+    out.push(pdfTable(['TOL / Serie ISTAT', 'Peso p_i %', 'Indice base', 'Indice confronto', 'Variazione Vi %', 'Contributo %'], pRows));
+    if (d.project_calc_math) out.push({ text: normalizeLegacyItNumbers(String(d.project_calc_math)), style: 'mono', margin: [0, 0, 0, 8] });
+  }
   if (Array.isArray(d.components) && d.components.length > 0) {
     out.push({ text: d.works_sal_mode ? (d.calculation_method === 'tabella_c' ? 'Indice specifico SAL attiva (ISSAL · sole TOL rendicontate)' : 'Componenti ponderate su SAL attiva (Base 100 → Periodo SAL)') : 'Calcolo ponderato per componente (Tabella D punto 7)', style: 'sub', margin: [0, 4, 0, 4] });
     const rows = (d.components as AnyRecord[]).map(c => {
@@ -306,6 +327,21 @@ function renderIndices(d: AnyRecord): AnyRecord[] {
     });
     out.push(pdfTable(['Serie ISTAT', 'Peso %', 'Indice base', 'Indice confronto', 'Variazione Vi %', 'Contributo %'], rows));
     if (d.calc_math) out.push({ text: normalizeLegacyItNumbers(String(d.calc_math)), style: 'mono', margin: [0, 0, 0, 8] });
+    if (d.is_manual_estimate) {
+      out.push({
+        text: 'AVVISO — Stima manuale (non analitica): i pesi specifici ISSAL derivano da percentuali manuali senza computo CME né importi analitici di SAL.',
+        style: 'info',
+        margin: [0, 2, 0, 6],
+      });
+    }
+    if (d.economic_reconciliation && typeof d.economic_reconciliation === 'object') {
+      out.push({
+        text: `Quadratura economica SAL: Lavori base gara ${eur(d.economic_reconciliation.total_base_net)} · Netto contrattuale ${eur(d.economic_reconciliation.works_contract_net)} + Sicurezza SAL ${eur(d.economic_reconciliation.safety_costs_sal ?? 0)} = Atteso SAL_cpx ${eur(d.economic_reconciliation.expected_sal_cpx)}`,
+        fontSize: 8.5,
+        color: '#334155',
+        margin: [0, 0, 0, 6],
+      });
+    }
   }
   if (Array.isArray(d.multi_components) && d.multi_components.length > 0) {
     out.push({ text: 'Serie ISTAT per componente (Art. 13 multi-oggetto)', style: 'sub', margin: [0, 4, 0, 4] });
@@ -339,8 +375,10 @@ function renderNormative(d: AnyRecord): AnyRecord[] {
     margin: [0, 0, 0, 4],
   });
   if (d.works_calculation_method === 'tabella_c') {
+    const detRef = d.determina_reference ? ` Estremi determina: ${str(d.determina_reference)}.` : '';
+    const i3Ref = d.allegato_i3_max_term_month ? ` Base 100 Allegato I.3: ${String(d.allegato_i3_max_term_month).slice(0, 7)}.` : '';
     out.push({
-      text: `Metodologia alternativa Tabella C (Art. 5, c. 5): verifica attivazione su IS progetto (tutte le TOL, incluse <= 4%) e liquidazione su ISSAL specifico (netto sicurezza).${d.tabella_c_motivation ? ` Motivazione determina: ${str(d.tabella_c_motivation)}.` : ''}`,
+      text: `Metodologia alternativa Tabella C (Art. 5, c. 5): verifica attivazione su IS progetto (tutte le TOL, incluse <= 4%) e liquidazione su ISSAL specifico (netto sicurezza).${detRef}${d.tabella_c_motivation ? ` Motivazione determina: ${str(d.tabella_c_motivation)}.` : ''}${i3Ref}`,
       style: 'info',
       margin: [0, 4, 0, 6],
     });
@@ -446,7 +484,7 @@ function renderCalculation(d: AnyRecord): AnyRecord[] {
           ],
         },
         { stack: [{ text: 'Soglia', style: 'label' }, { text: d.threshold_exceeded ? 'Superata' : 'Non Superata', style: 'med' }] },
-        { stack: [{ text: 'Importo Revisionale', style: 'label' }, { text: formatItCurrency(d.revision_amount || 0, { signed: true }), style: 'big' }, ...((d.revision_type ? [{ text: d.revision_type === 'aumento' ? 'AUMENTO' : 'DECURTAZIONE', style: 'badge' }] : []) as AnyRecord[])] },
+        { stack: [{ text: 'Importo Revisionale', style: 'label' }, { text: formatItCurrency(d.revision_amount || 0, { signed: true }), style: 'big' }, ...((((d.revision_type === 'aumento' || d.revision_type === 'diminuzione') && Number(d.revision_amount || 0) !== 0) ? [{ text: d.revision_type === 'aumento' ? 'AUMENTO' : 'DECURTAZIONE', style: 'badge' }] : []) as AnyRecord[])] },
       ],
       columnGap: 16,
       margin: [0, 0, 0, 8],
@@ -455,8 +493,10 @@ function renderCalculation(d: AnyRecord): AnyRecord[] {
       const pVar = d.project_variation_percent != null ? formatItPercent(d.project_variation_percent, { decimals: 2, signed: true }) : NA;
       const pIdx = d.project_comparison_value != null ? formatItNumber(d.project_comparison_value, { decimals: 4 }) : NA;
       const sVar = formatItPercent(d.variation_percent, { decimals: 2, signed: true });
+      const dlInfo = d.dl_activation_date ? ` · Accertamento DL: ${String(d.dl_activation_date).slice(0, 10)}` : '';
+      const manualInfo = d.is_manual_estimate ? ' · [STIMA MANUALE NON ANALITICA]' : '';
       out.push({
-        text: `Doppia verifica Tabella C: IS progetto = ${pIdx} (${pVar}) · ISSAL = ${sVar}. ${d.threshold_exceeded ? 'Doppia condizione soddisfatta.' : 'Condizione doppia non soddisfatta (nessuna revisione).'}${d.tabella_c_motivation ? ` Determina: ${str(d.tabella_c_motivation)}.` : ''}`,
+        text: `Doppia verifica Tabella C: IS progetto = ${pIdx} (${pVar}) · ISSAL = ${sVar}. ${d.threshold_exceeded ? 'Doppia condizione soddisfatta.' : 'Condizione doppia non soddisfatta (nessuna revisione).'}${d.tabella_c_motivation ? ` Determina: ${str(d.tabella_c_motivation)}.` : ''}${dlInfo}${manualInfo}`,
         style: 'info',
         margin: [0, 0, 0, 6],
       });
@@ -499,7 +539,28 @@ function renderCalculation(d: AnyRecord): AnyRecord[] {
       if (d.recognition_percent != null) cols.push({ stack: [{ text: 'Coefficiente riconoscimento', style: 'label' }, { text: formatItPercent(d.recognition_percent, { decimals: 2 }), style: 'med' }] });
       out.push({ columns: cols, columnGap: 16, margin: [0, 0, 0, 4] });
     }
-    if (Array.isArray(d.components) && d.components.length > 0) {
+    if (d.calculation_method === 'tabella_c' && Array.isArray(d.project_components) && d.project_components.length > 0) {
+    out.push({ text: 'Indice sintetico di progetto (IS · tutte le TOL, incluse <= 4%)', style: 'sub', margin: [0, 4, 0, 4] });
+    const pRows = (d.project_components as AnyRecord[]).map(c => {
+      const contribVal = c.contribution_percent !== undefined && c.contribution_percent !== null
+        ? c.contribution_percent
+        : (c.variation_percent != null && c.weight != null
+          ? ((c.weight as number) / 100) * (c.variation_percent as number)
+          : null);
+      const labelPrefix = c.tol_code ? `${str(c.tol_code)} · ` : '';
+      return [
+        `${labelPrefix}${seriesCell(String(c.series_id ?? 'N/A'), d.series_labels)}`,
+        c.weight != null ? formatItPercent(c.weight, { maxDecimals: 2 }) : 'N/A',
+        c.base_value != null ? formatItNumber(c.base_value, { decimals: 2 }) : 'N/A',
+        c.comparison_value != null ? formatItNumber(c.comparison_value, { decimals: 2 }) : 'N/A',
+        c.variation_percent != null ? formatItPercent(c.variation_percent, { decimals: 4, signed: true }) : 'N/A',
+        contribVal != null ? formatItPercent(contribVal, { decimals: 4, signed: true }) : 'N/A',
+      ];
+    });
+    out.push(pdfTable(['TOL / Serie ISTAT', 'Peso p_i %', 'Indice base', 'Indice confronto', 'Variazione Vi %', 'Contributo %'], pRows));
+    if (d.project_calc_math) out.push({ text: normalizeLegacyItNumbers(String(d.project_calc_math)), style: 'mono', margin: [0, 0, 0, 8] });
+  }
+  if (Array.isArray(d.components) && d.components.length > 0) {
       out.push({ text: 'Dettaglio per componente (Art. 13 multi-oggetto)', style: 'sub', margin: [0, 4, 0, 4] });
       const rows = (d.components as AnyRecord[]).map((c, idx) => [
         str(c.description ?? `Componente ${idx + 1}`),

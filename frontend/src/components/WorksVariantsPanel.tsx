@@ -20,7 +20,17 @@ export interface WorksVariantItem {
   approval_date: string
   approval_reference?: string | null
   new_contract_amount?: number | null
-  tol_selections: Array<{ code: string; weight: number }>
+  new_base_works_amount?: number | null
+  new_safety_costs_psc?: number | null
+  new_tender_discount_percent?: number | null
+  psc_allocation_method?: string | null
+  tol_selections: Array<{
+    code: string
+    weight: number
+    works_base_amount?: number | null
+    safety_amount_psc?: number | null
+    safety_incidence_percent?: number | null
+  }>
   tols_enriched?: WorksVariantTolEnriched[]
   added_tol_codes?: string[]
   notes?: string | null
@@ -137,6 +147,10 @@ export default function WorksVariantsPanel({
   const hasAddedNewTol = tolSelections.some(s => !prevCodes.includes(s.code))
   const hasDisallowedAddedTol = variantType === 'quantitative' && hasAddedNewTol
   const missingNewTolForQual = variantType === 'qualitative' && prevCodes.length > 0 && !hasAddedNewTol
+  const missingPrevTolInTabC =
+    worksMethod === 'tabella_c' && prevCodes.some(c => !tolSelections.some(s => s.code === c))
+  const hasZeroWeightInTabC =
+    worksMethod === 'tabella_c' && tolSelections.some(s => (Number(s.weight) || 0) <= 0)
   const dateBeforeAward = Boolean(awardBasePeriod && approvalDate && approvalDate < awardBasePeriod.slice(0, 10))
 
   const formValid =
@@ -146,6 +160,8 @@ export default function WorksVariantsPanel({
     Math.abs(totalWeight - 100) <= 0.05 &&
     !hasDisallowedAddedTol &&
     !missingNewTolForQual &&
+    !missingPrevTolInTabC &&
+    !hasZeroWeightInTabC &&
     (newContractAmount.trim() === '' || (parseFloat(newContractAmount) || 0) > 0)
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -581,8 +597,9 @@ export default function WorksVariantsPanel({
                   onChange={setTolSelections}
                   multiSelect={true}
                   worksMethod={worksMethod}
+                  forbidZeroWeight={worksMethod === 'tabella_c'}
                   restrictToCodes={variantType === 'quantitative' ? prevCodes : undefined}
-                  lockExistingCodes={variantType === 'quantitative' && worksMethod === 'tabella_c'}
+                  lockExistingCodes={worksMethod === 'tabella_c'}
                 />
               </div>
 

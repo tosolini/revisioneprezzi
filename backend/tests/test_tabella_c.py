@@ -412,3 +412,464 @@ def test_tabella_c_api_lifecycle_amounts_and_immutability(client, db):
         if case_id:
             client.delete(f"/api/v1/cases/{case_id}")
         _cleanup_series(db, [s_a, s_b, s_c], custom_tols)
+
+
+def test_tabella_c_exact_threshold_zero_revision_type_is_none(db):
+    """Al confine esatto +3,00% revision_amount == 0 non deve marcare 'diminuzione'."""
+    s_a = _seed_series(db, [(date(2026, 1, 1), 100.0, True), (date(2026, 2, 1), 103.0, True)])
+    try:
+        res = calculate_works_sal_tabella_c_revision(
+            db=db,
+            amount=100000.0,
+            award_base_period=date(2026, 1, 1),
+            sal_period_start=date(2026, 2, 1),
+            sal_period_end=date(2026, 2, 1),
+            project_components=[{"tol_code": "T1", "series_id": s_a, "weight": 100.0}],
+            sal_components=[
+                {"tol_code": "T1", "series_id": s_a, "weight": 100.0, "amount": 90000.0}
+            ],
+            strict_mode=True,
+        )
+        assert res["activation_status"] == "activated_increase"
+        assert res["revision_amount"] == 0.0
+        assert res["revision_type"] is None
+    finally:
+        _cleanup_series(db, [s_a])
+
+
+def _make_minimal_xlsx(rows: list[list[object]]) -> bytes:
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    sheet_rows = []
+    for r_i, row in enumerate(rows, start=1):
+        cells = []
+        for c_i, val in enumerate(row):
+            col_ref = f"{chr(65 + c_i)}{r_i}"
+            if isinstance(val, (int, float)):
+                cells.append(f'<c r="{col_ref}"><v>{val}</v></c>')
+            else:
+                cells.append(
+                    f'<c r="{col_ref}" t="inlineStr"><is><t>{escape(str(val))}</t></is></c>'
+                )
+        sheet_rows.append(f'<row r="{r_i}">{"".join(cells)}</row>')
+
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(sheet_rows)}</sheetData></worksheet>'
+    )
+    wb_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="CME" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    wb_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet1.xml"/></Relationships>'
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/></Relationships>'
+    )
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" '
+        'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument'
+        '.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument'
+        '.spreadsheetml.worksheet+xml"/>'
+        '</Types>'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("xl/workbook.xml", wb_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+    return buf.getvalue()
+
+
+def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
+    """CME (CSV+XLSX), ripartizione PSC, base_tender vs post-ribasso, SAL cumulativo e Report V2."""
+    s_a = _seed_series(
+        db,
+        [
+            (date(2026, 1, 1), 100.0, True),
+            (date(2026, 2, 1), 106.0, True),
+            (date(2026, 3, 1), 108.0, True),
+        ],
+    )
+    s_b = _seed_series(
+        db,
+        [
+            (date(2026, 1, 1), 100.0, True),
+            (date(2026, 2, 1), 102.0, True),
+            (date(2026, 3, 1), 102.0, True),
+        ],
+    )
+    tol_a = f"CMA_{uuid.uuid4().hex[:5].upper()}"
+    tol_b = f"CMB_{uuid.uuid4().hex[:5].upper()}"
+    for seq, (tc, sid) in enumerate([(tol_a, s_a), (tol_b, s_b)], start=110):
+        db.add(
+            TolMaster(
+                code=tc,
+                sequence=seq,
+                short_description=f"Desc {tc}",
+                full_description=f"Full {tc}",
+            )
+        )
+        db.flush()
+        db.add(TolIndexSeries(tol_code=tc, series_id=sid, is_active=True))
+    db.commit()
+
+    case_id = None
+    try:
+        r_case = client.post("/api/v1/cases", json={"title": "Test CME PSC Tabella C"})
+        assert r_case.status_code in (200, 201)
+        case_id = r_case.json()["id"]
+
+        # Blocco wizard step >= 3 senza motivazione determina o con TOL weight == 0
+        r_no_mot = client.put(
+            f"/api/v1/cases/{case_id}/wizard-v2",
+            json={
+                "current_step": 3,
+                "contract_type": "works",
+                "works_pre_tol": False,
+                "works_calculation_method": "tabella_c",
+                "tol_selections": [
+                    {"code": tol_a, "weight": 80.0},
+                    {"code": tol_b, "weight": 20.0},
+                ],
+                "amount": 100000.0,
+                "base_period": "2026-01-01",
+            },
+        )
+        assert r_no_mot.status_code == 400
+
+        r_zero_wt = client.put(
+            f"/api/v1/cases/{case_id}/wizard-v2",
+            json={
+                "current_step": 3,
+                "contract_type": "works",
+                "works_pre_tol": False,
+                "works_calculation_method": "tabella_c",
+                "tabella_c_motivation": "Det. 1/2026",
+                "tol_selections": [
+                    {"code": tol_a, "weight": 100.0},
+                    {"code": tol_b, "weight": 0.0},
+                ],
+                "amount": 100000.0,
+                "base_period": "2026-01-01",
+            },
+        )
+        assert r_zero_wt.status_code == 400
+
+        # Preview XLSX parse
+        xlsx_bytes = _make_minimal_xlsx([
+            [
+                "Codice",
+                "Descrizione",
+                "U.M.",
+                "Quantità",
+                "Prezzo unitario",
+                "Sicurezza PSC",
+                "TOL",
+            ],
+            ["V.01", "Strutture c.a.", "mc", 100, 600, 3000, tol_a],
+            ["V.02", "Finiture", "mq", 400, 100, 2000, tol_b],
+        ])
+        r_parse = client.post(
+            f"/api/v1/cases/{case_id}/works-cme/parse",
+            files={
+                "file": (
+                    "computo.xlsx",
+                    xlsx_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert r_parse.status_code == 200, r_parse.text
+        assert r_parse.json()["items_count"] == 2
+
+        # Import CSV con sicurezza specifica e ribasso 10%
+        csv_text = (
+            "Codice;Descrizione;U.M.;Quantita;Prezzo_Unitario;Sicurezza_PSC;TOL\n"
+            f"A1;Scavi e murature;mc;100;600,00;6000,00;{tol_a}\n"
+            f"B1;Opere complementari;mq;400;100,00;4000,00;{tol_b}\n"
+        ).encode("utf-8")
+        r_imp = client.post(
+            f"/api/v1/cases/{case_id}/works-cme/import?safety_costs_psc=10000&tender_discount_percent=10&psc_allocation_method=proportional&project_weight_basis=base_tender",
+            files={"file": ("cme.csv", csv_text, "text/csv")},
+        )
+        assert r_imp.status_code == 200, r_imp.text
+        imp_data = r_imp.json()
+        assert imp_data["base_works_amount_total"] == 100000.0
+        assert imp_data["safety_costs_psc_total"] == 10000.0
+        assert imp_data["contract_total_amount"] == 100000.0  # 100k*0.9 + 10k
+        allocs = {a["tol_code"]: a for a in imp_data["tol_allocations"]}
+        assert allocs[tol_a]["weight_percent"] == 60.0
+        assert allocs[tol_b]["weight_percent"] == 40.0
+
+        # Check specific_incidence + award_post_discount via allocate-weights
+        r_alloc = client.post(
+            f"/api/v1/cases/{case_id}/works-cme/allocate-weights",
+            json={
+                "tol_rows": [
+                    {"tol_code": tol_a, "works_base_amount": 60000.0, "safety_amount_psc": 8000.0},
+                    {"tol_code": tol_b, "works_base_amount": 40000.0, "safety_amount_psc": 2000.0},
+                ],
+                "safety_costs_psc": 10000.0,
+                "tender_discount_percent": 10.0,
+                "psc_allocation_method": "specific_incidence",
+                "project_weight_basis": "award_post_discount",
+            },
+        )
+        assert r_alloc.status_code == 200, r_alloc.text
+        spec_allocs = {a["tol_code"]: a for a in r_alloc.json()["tol_allocations"]}
+        # tol_a total = 54k + 8k = 62k; tol_b total = 36k + 2k = 38k -> weights 62% / 38%
+        assert spec_allocs[tol_a]["weight_percent"] == 62.0
+        assert spec_allocs[tol_b]["weight_percent"] == 38.0
+
+        # Salva wizard-v2 con Tabella C + Allegato I.3 e determina
+        assert (
+            client.put(
+                f"/api/v1/cases/{case_id}/wizard-v2",
+                json={
+                    "current_step": 5,
+                    "contract_type": "works",
+                    "works_pre_tol": False,
+                    "works_calculation_method": "tabella_c",
+                    "tabella_c_motivation": "Opere stradali e strutturali sfasate",
+                    "determina_reference": "Det. 99/2026",
+                    "base_works_amount": 100000.0,
+                    "safety_costs_psc": 10000.0,
+                    "tender_discount_percent": 10.0,
+                    "psc_allocation_method": "proportional",
+                    "project_weight_basis": "base_tender",
+                    "monitoring_cadence": "monthly",
+                    "tol_selections": [
+                        {
+                            "code": tol_a,
+                            "weight": 60.0,
+                            "works_base_amount": 60000.0,
+                            "safety_amount_psc": 6000.0,
+                            "safety_incidence_percent": 10.0,
+                        },
+                        {
+                            "code": tol_b,
+                            "weight": 40.0,
+                            "works_base_amount": 40000.0,
+                            "safety_amount_psc": 4000.0,
+                            "safety_incidence_percent": 10.0,
+                        },
+                    ],
+                    "amount": 100000.0,
+                    "base_period": "2026-01-01",
+                },
+            ).status_code
+            == 200
+        )
+
+        cme_item_a = next(i["id"] for i in imp_data["items"] if i["tol_code"] == tol_a)
+        cme_item_b = next(i["id"] for i in imp_data["items"] if i["tol_code"] == tol_b)
+
+        # SAL #1 incrementale (cme_items): 50 mc A1 (27.000 post ribasso) + 3.000 PSC = 30.000
+        r_s1 = client.post(
+            f"/api/v1/cases/{case_id}/works-sals",
+            json={
+                "label": "SAL #1 CME",
+                "period_start": "2026-02-01",
+                "period_end": "2026-02-01",
+                "amount": 30000.0,
+                "accounting_mode": "incremental",
+                "safety_costs_sal": 3000.0,
+                "dl_activation_date": "2026-02-10",
+                "tol_breakdown": {
+                    "mode": "cme_items",
+                    "cme_entries": [{"cme_item_id": cme_item_a, "quantity_period": 50.0}],
+                },
+            },
+        )
+        assert r_s1.status_code == 201, r_s1.text
+        s1 = r_s1.json()["sal"]
+        # IS_px = 0.6*106 + 0.4*102 = 104.40 (+4.40%), ISSAL = 106.0 (+6.00%)
+        assert s1["project_variation_percent"] == 4.4
+        assert s1["variation_percent"] == 6.0
+        assert s1["revision_amount"] == 810.0  # 30000 * 0.9 * 0.03
+        assert s1["result"]["economic_reconciliation"]["expected_sal_cpx"] == 30000.0
+        assert s1["result"]["economic_reconciliation"]["delta"] == 0.0
+
+        # SAL #2 cumulativo: A1 = 80 (delta 30 mc = 18.000) + B1 = 200 (20.000) -> base = 38.000
+        # 38.000*0.9 = 34.200 + sicurezza (6.800-3.000 = 3.800) => periodo 38.000, cum 68.000
+        r_s2 = client.post(
+            f"/api/v1/cases/{case_id}/works-sals",
+            json={
+                "label": "SAL #2 Cumulativo",
+                "period_start": "2026-03-01",
+                "period_end": "2026-03-01",
+                "cumulative_amount": 68000.0,
+                "accounting_mode": "cumulative",
+                "tol_breakdown": {
+                    "mode": "cme_items",
+                    "accounting_mode": "cumulative",
+                    "cumulative_safety_costs": 6800.0,
+                    "cme_entries": [
+                        {"cme_item_id": cme_item_a, "quantity_cumulative": 80.0},
+                        {"cme_item_id": cme_item_b, "quantity_cumulative": 200.0},
+                    ],
+                },
+            },
+        )
+        assert r_s2.status_code == 201, r_s2.text
+        s2 = r_s2.json()["sal"]
+        assert s2["amount"] == 38000.0
+        assert s2["works_net_base_amount"] == 38000.0
+        assert s2["safety_costs_sal"] == 3800.0
+        assert s2["result"]["economic_reconciliation"]["expected_sal_cpx"] == 38000.0
+
+        # Report V2: separazione netta IS (project_components) vs ISSAL (components) per SAL #1
+        r_rep = client.get(f"/api/v1/report/v2/cases/{case_id}?sal_id={s1['id']}")
+        assert r_rep.status_code == 200
+        secs = {s["title"]: s["data"] for s in r_rep.json()["sections"]}
+        assert secs["Dati Contratto"]["determina_reference"] == "Det. 99/2026"
+        assert len(secs["Indici ISTAT"]["project_components"]) == 2
+        assert len(secs["Indici ISTAT"]["components"]) == 1
+        assert secs["Indici ISTAT"]["components"][0]["series_id"] == s_a
+        assert secs["Risultato Calcolo"]["dl_activation_date"] == "2026-02-10"
+        assert secs["Risultato Calcolo"]["economic_reconciliation"]["delta"] == 0.0
+    finally:
+        if case_id:
+            client.delete(f"/api/v1/cases/{case_id}")
+        _cleanup_series(db, [s_a, s_b], [tol_a, tol_b])
+
+
+def test_tabella_c_allegato_i3_and_manual_weights_flag(client, db):
+    """Deroga Allegato I.3 Base 100 e flag Stima manuale quando mode='weights'."""
+    s_a = _seed_series(
+        db,
+        [
+            (date(2026, 1, 1), 98.0, True),
+            (date(2026, 2, 1), 100.0, True),
+            (date(2026, 4, 1), 105.0, True),
+        ],
+    )
+    tol_a = f"I3A_{uuid.uuid4().hex[:5]}"
+    db.add(
+        TolMaster(
+            code=tol_a,
+            sequence=120,
+            short_description="Allegato I.3",
+            full_description="Full",
+        )
+    )
+    db.flush()
+    db.add(TolIndexSeries(tol_code=tol_a, series_id=s_a, is_active=True))
+    db.commit()
+
+    case_id = None
+    try:
+        r_case = client.post("/api/v1/cases", json={"title": "Test Allegato I.3 + Stima Manuale"})
+        case_id = r_case.json()["id"]
+        assert (
+            client.put(
+                f"/api/v1/cases/{case_id}/wizard-v2",
+                json={
+                    "current_step": 5,
+                    "contract_type": "works",
+                    "works_pre_tol": False,
+                    "works_calculation_method": "tabella_c",
+                    "tabella_c_motivation": "Det. Allegato I.3",
+                    "allegato_i3_enabled": True,
+                    "allegato_i3_max_term_month": "2026-02-01",
+                    "tol_selections": [{"code": tol_a, "weight": 100.0}],
+                    "amount": 100000.0,
+                    "base_period": "2026-01-01",
+                },
+            ).status_code
+            == 200
+        )
+        r_s1 = client.post(
+            f"/api/v1/cases/{case_id}/works-sals",
+            json={
+                "label": "SAL #1 Stima Manuale",
+                "period_start": "2026-04-01",
+                "period_end": "2026-04-01",
+                "amount": 50000.0,
+                "tol_breakdown": {
+                    "mode": "weights",
+                    "items": [{"tol_code": tol_a, "weight_percent": 100.0}],
+                },
+            },
+        )
+        assert r_s1.status_code == 201, r_s1.text
+        sal = r_s1.json()["sal"]
+        # Base 100 ancorata a 2026-02 (valore 100 -> aprile 105 => +5.0%)
+        assert sal["base_period"] == "2026-02-01"
+        assert sal["variation_percent"] == 5.0
+        assert sal["result"]["is_manual_estimate"] is True
+        assert sal["result"]["allegato_i3_max_term_month"] == "2026-02-01"
+    finally:
+        if case_id:
+            client.delete(f"/api/v1/cases/{case_id}")
+        _cleanup_series(db, [s_a], [tol_a])
+
+
+def test_cme_xlsx_hardening_rejects_corrupt_and_caps_columns(client):
+    """XLSX corrotto -> 400 (mai 500); celle con colonna oltre MAX_XLSX_COLS ignorate."""
+    import io
+    import zipfile
+
+    r_case = client.post("/api/v1/cases", json={"title": "Test XLSX Hardening"})
+    assert r_case.status_code in (200, 201)
+    case_id = r_case.json()["id"]
+    xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    try:
+        # 1. File .xlsx non valido / corrotto -> HTTP 400 pulito
+        r_bad = client.post(
+            f"/api/v1/cases/{case_id}/works-cme/parse",
+            files={"file": ("corrupt.xlsx", b"not-a-zip-file", xlsx_mime)},
+        )
+        assert r_bad.status_code == 400
+
+        # 2. Cella con riferimento colonna enorme (r="ZZZZZ1") non provoca allocazione DoS
+        buf = io.BytesIO()
+        sheet_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            "<sheetData>"
+            '<row r="1">'
+            '<c r="A1" t="inlineStr"><is><t>Descrizione</t></is></c>'
+            '<c r="B1" t="inlineStr"><is><t>TOL</t></is></c>'
+            '<c r="ZZZZZ1" t="inlineStr"><is><t>BOMB</t></is></c>'
+            "</row>"
+            '<row r="2">'
+            '<c r="A2" t="inlineStr"><is><t>Scavi</t></is></c>'
+            '<c r="B2" t="inlineStr"><is><t>TOL.1</t></is></c>'
+            "</row>"
+            "</sheetData></worksheet>"
+        )
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+        r_ok = client.post(
+            f"/api/v1/cases/{case_id}/works-cme/parse",
+            files={"file": ("huge_col.xlsx", buf.getvalue(), xlsx_mime)},
+        )
+        assert r_ok.status_code == 200, r_ok.text
+        assert r_ok.json()["items_count"] == 1
+    finally:
+        client.delete(f"/api/v1/cases/{case_id}")

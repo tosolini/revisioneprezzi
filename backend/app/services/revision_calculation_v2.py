@@ -1365,6 +1365,17 @@ def calculate_works_sal_tabella_c_revision(
     strict_mode: bool = True,
     sal_label: str | None = None,
     tabella_c_motivation: str | None = None,
+    determina_reference: str | None = None,
+    allegato_i3_max_term_month: date | None = None,
+    original_award_date: date | None = None,
+    monitoring_cadence: str | None = None,
+    dl_activation_date: date | None = None,
+    economic_reconciliation: dict[str, Any] | None = None,
+    cme_entries_detail: list[dict[str, Any]] | None = None,
+    tol_breakdown_mode: str | None = None,
+    accounting_mode: str = "incremental",
+    psc_allocation_method: str | None = None,
+    project_weight_basis: str | None = None,
 ) -> dict[str, Any]:
     """Calcola la revisione prezzi per una singola SAL lavori con metodologia Tabella C.
 
@@ -1394,6 +1405,14 @@ def calculate_works_sal_tabella_c_revision(
 
     if not project_components:
         return {"error": "Nessuna TOL di progetto configurata.", "missing_data": False}
+    if any(float(c.get("weight") or 0.0) <= 0.0 for c in project_components):
+        return {
+            "error": (
+                "Art. 4, c. 3, lett. b) e Tabella C, p. 2: tutte le TOL di progetto "
+                "devono avere peso > 0% (non è ammessa l'espunzione delle TOL <= 4%)."
+            ),
+            "missing_data": False,
+        }
     proj_wt = sum(float(c.get("weight") or 0.0) for c in project_components)
     if abs(proj_wt - 100.0) > 0.05:
         return {
@@ -1474,7 +1493,7 @@ def calculate_works_sal_tabella_c_revision(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         revision_amount = float(rev_dec)
-        revision_type = "aumento" if revision_amount > 0 else "nulla"
+        revision_type = "aumento" if revision_amount > 0 else None
     elif proj_down and sal_down:
         activation_status = "activated_decrease"
         is_activated = True
@@ -1483,7 +1502,7 @@ def calculate_works_sal_tabella_c_revision(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         revision_amount = float(rev_dec)
-        revision_type = "diminuzione" if revision_amount < 0 else "nulla"
+        revision_type = "diminuzione" if revision_amount < 0 else None
     else:
         is_activated = False
         excess_dec = Decimal("0")
@@ -1524,6 +1543,16 @@ def calculate_works_sal_tabella_c_revision(
         c.get("tol_code") or c["series_id"]: c["weight"] for c in active_sal
     }
 
+    dl_activation_note: str | None = None
+    if dl_activation_date is not None:
+        dl_month = date(dl_activation_date.year, dl_activation_date.month, 1)
+        if dl_month > norm_start:
+            dl_activation_note = (
+                f"Accertamento DL in data {dl_activation_date.isoformat()} (successiva a inizio "
+                f"SAL {norm_start.strftime('%Y-%m')}): verificare ex Art. 3 c. 3 e Art. 5 c. 3 "
+                "che l'importo SAL_cpx riguardi le sole lavorazioni eseguite dopo l'attivazione."
+            )
+
     steps: list[dict[str, Any]] = [
         {
             "step": 0,
@@ -1535,7 +1564,19 @@ def calculate_works_sal_tabella_c_revision(
                 "art60_applicabile": params["art60_applicable"],
                 "soglia_attivazione": f"{_fmt_num(threshold_percent)}%",
                 "coefficiente_riconoscimento": f"{_fmt_num(recognition_percent)}%",
+                "estremi_determina": determina_reference or "—",
                 "motivazione_determina": tabella_c_motivation or "—",
+                "criterio_ripartizione_psc": psc_allocation_method or "—",
+                "base_pesi_progetto": project_weight_basis or "base_tender",
+                "cadenza_monitoraggio": monitoring_cadence or "at_sal",
+                "deroga_allegato_i3": (
+                    allegato_i3_max_term_month.isoformat()[:7]
+                    if allegato_i3_max_term_month
+                    else None
+                ),
+                "aggiudicazione_originaria": (
+                    original_award_date.isoformat()[:7] if original_award_date else None
+                ),
                 "riferimento": f"{params['reference']}, Art. 5 c. 5 & Tabella C",
             },
             "result": (
@@ -1554,6 +1595,7 @@ def calculate_works_sal_tabella_c_revision(
                 "valore_confronto": proj_is_px,
                 "componenti": proj_comp_map,
                 "component_details": proj_agg["comp_details"],
+                "calculation": proj_agg["calc_is_str"],
             },
             "result": (
                 f"IS_px = {_fmt_num(proj_is_px, 4)} · "
@@ -1571,6 +1613,8 @@ def calculate_works_sal_tabella_c_revision(
                     if sal_type == "monthly"
                     else f"SAL plurimensile ({sal_agg['months_n']} mesi, media su Base 100)"
                 ),
+                "modalita_contabile": accounting_mode,
+                "fonte_ripartizione_sal": tol_breakdown_mode or "amounts",
                 "periodo_base": norm_award.isoformat(),
                 "valore_base": 100.0,
                 "periodo_sal_inizio": norm_start.isoformat(),
@@ -1597,6 +1641,12 @@ def calculate_works_sal_tabella_c_revision(
                 f"Progetto = {_fmt_num(proj_coeff, 4)} ({_fmt_num(proj_var, 2)}%) · "
                 f"SAL = {_fmt_num(sal_coeff, 4)} ({_fmt_num(sal_var, 2)}%)"
             ),
+            "details": {
+                "dl_activation_date": (
+                    dl_activation_date.isoformat() if dl_activation_date else None
+                ),
+                "dl_activation_note": dl_activation_note,
+            },
             "result": act_label,
         },
     ]
@@ -1635,6 +1685,24 @@ def calculate_works_sal_tabella_c_revision(
     sal_detail = {
         "calculation_method": "tabella_c",
         "tabella_c_motivation": tabella_c_motivation,
+        "determina_reference": determina_reference,
+        "allegato_i3_max_term_month": (
+            allegato_i3_max_term_month.isoformat() if allegato_i3_max_term_month else None
+        ),
+        "original_award_date": (
+            original_award_date.isoformat() if original_award_date else None
+        ),
+        "monitoring_cadence": monitoring_cadence,
+        "dl_activation_date": (
+            dl_activation_date.isoformat() if dl_activation_date else None
+        ),
+        "dl_activation_note": dl_activation_note,
+        "psc_allocation_method": psc_allocation_method,
+        "project_weight_basis": project_weight_basis,
+        "tol_breakdown_mode": tol_breakdown_mode,
+        "accounting_mode": accounting_mode,
+        "economic_reconciliation": economic_reconciliation,
+        "cme_entries_detail": cme_entries_detail,
         "sal_label": sal_label,
         "sal_type": sal_type,
         "award_base_period": norm_award.isoformat(),
@@ -1682,6 +1750,24 @@ def calculate_works_sal_tabella_c_revision(
         "contract_type": "works",
         "calculation_method": "tabella_c",
         "tabella_c_motivation": tabella_c_motivation,
+        "determina_reference": determina_reference,
+        "allegato_i3_max_term_month": (
+            allegato_i3_max_term_month.isoformat() if allegato_i3_max_term_month else None
+        ),
+        "original_award_date": (
+            original_award_date.isoformat() if original_award_date else None
+        ),
+        "monitoring_cadence": monitoring_cadence,
+        "dl_activation_date": (
+            dl_activation_date.isoformat() if dl_activation_date else None
+        ),
+        "dl_activation_note": dl_activation_note,
+        "psc_allocation_method": psc_allocation_method,
+        "project_weight_basis": project_weight_basis,
+        "tol_breakdown_mode": tol_breakdown_mode,
+        "accounting_mode": accounting_mode,
+        "economic_reconciliation": economic_reconciliation,
+        "cme_entries_detail": cme_entries_detail,
         "indices_config": indices_cfg_out,
         "base_value": 100.0,
         "comparison_value": sal_is_px,

@@ -13,16 +13,35 @@ class WorksSalTolItem(BaseModel):
         default=None, ge=0.0, le=100.0, allow_inf_nan=False
     )
     amount: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    amount_base_net: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    cumulative_amount: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+
+
+class WorksSalCmeEntry(BaseModel):
+    cme_item_id: UUID
+    item_code: str | None = None
+    tol_code: str | None = None
+    quantity_period: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    quantity_cumulative: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    amount_base_period: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
 
 
 class WorksSalTolBreakdown(BaseModel):
-    mode: Literal["amounts", "weights"] = "weights"
+    mode: Literal["cme_items", "amounts", "weights"] = "amounts"
+    accounting_mode: Literal["incremental", "cumulative"] = "incremental"
+    safety_costs_sal: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    cumulative_safety_costs: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    cumulative_sal_cpx: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    cme_entries: list[WorksSalCmeEntry] = Field(default_factory=list, max_length=2000)
     items: list[WorksSalTolItem] = Field(default_factory=list, max_length=100)
 
 
 class WorksVariantTolSelection(BaseModel):
     code: str = Field(..., min_length=1, max_length=20)
     weight: float = Field(..., ge=0.0, le=100.0, allow_inf_nan=False)
+    works_base_amount: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    safety_amount_psc: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    safety_incidence_percent: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
 
 
 class WorksVariantCreate(BaseModel):
@@ -31,6 +50,12 @@ class WorksVariantCreate(BaseModel):
     approval_date: date = Field(..., description="Data approvazione variante (YYYY-MM-DD)")
     approval_reference: str | None = Field(default=None, max_length=255)
     new_contract_amount: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    new_base_works_amount: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    new_safety_costs_psc: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    new_tender_discount_percent: float | None = Field(
+        default=None, ge=0, lt=100, allow_inf_nan=False
+    )
+    psc_allocation_method: Literal["proportional", "specific_incidence"] | None = None
     tol_selections: list[WorksVariantTolSelection] = Field(..., min_length=1, max_length=100)
     notes: str | None = Field(default=None, max_length=5000)
 
@@ -42,6 +67,12 @@ class WorksVariantUpdate(BaseModel):
     approval_reference: str | None = Field(default=None, max_length=255)
     new_contract_amount: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     clear_new_contract_amount: bool = False
+    new_base_works_amount: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    new_safety_costs_psc: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    new_tender_discount_percent: float | None = Field(
+        default=None, ge=0, lt=100, allow_inf_nan=False
+    )
+    psc_allocation_method: Literal["proportional", "specific_incidence"] | None = None
     tol_selections: list[WorksVariantTolSelection] | None = Field(default=None, max_length=100)
     notes: str | None = Field(default=None, max_length=5000)
 
@@ -55,6 +86,10 @@ class WorksVariantResponse(BaseModel):
     approval_date: date
     approval_reference: str | None = None
     new_contract_amount: float | None = None
+    new_base_works_amount: float | None = None
+    new_safety_costs_psc: float | None = None
+    new_tender_discount_percent: float | None = None
+    psc_allocation_method: str | None = None
     tol_selections: list[dict[str, Any]] = Field(default_factory=list)
     tols_enriched: list[dict[str, Any]] = Field(default_factory=list)
     added_tol_codes: list[str] = Field(default_factory=list)
@@ -72,8 +107,23 @@ class WorksSalCreate(BaseModel):
     )
     period_start: date = Field(..., description="Mese inizio maturazione SAL (YYYY-MM-01)")
     period_end: date = Field(..., description="Mese fine maturazione SAL (YYYY-MM-01)")
-    amount: float = Field(
-        ..., gt=0, allow_inf_nan=False, description="Importo maturato nel periodo SAL_cp,x (€)"
+    amount: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        description="Importo maturato nel periodo SAL_cp,x (€)",
+    )
+    cumulative_amount: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        description="Importo progressivo cumulato a tutto il SAL (se accounting_mode='cumulative')",
+    )
+    safety_costs_sal: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    accounting_mode: Literal["incremental", "cumulative"] = "incremental"
+    dl_activation_date: date | None = Field(
+        default=None,
+        description="Data accertamento attivazione clausola da parte del DL (Art. 5 c. 2)",
     )
     tol_breakdown: WorksSalTolBreakdown | None = Field(
         default=None,
@@ -101,6 +151,10 @@ class WorksSalUpdate(BaseModel):
     period_start: date | None = None
     period_end: date | None = None
     amount: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    cumulative_amount: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    safety_costs_sal: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    accounting_mode: Literal["incremental", "cumulative"] | None = None
+    dl_activation_date: date | None = None
     tol_breakdown: WorksSalTolBreakdown | None = None
     variant_id: UUID | None = None
     variant_override: bool | None = None
@@ -131,6 +185,10 @@ class WorksSalResponse(BaseModel):
     period_end: date
     months_count: int
     amount: float
+    works_net_base_amount: float | None = None
+    safety_costs_sal: float | None = None
+    accounting_mode: str = "incremental"
+    dl_activation_date: date | None = None
     sal_type: str
     calculation_method: str = "tabella_b"
     tol_breakdown: dict[str, Any] | None = None
@@ -174,7 +232,18 @@ class WorksSalSummary(BaseModel):
     case_id: UUID
     contract_amount: float | None = None
     effective_contract_amount: float | None = None
+    base_works_amount: float | None = None
+    safety_costs_psc: float | None = None
+    tender_discount_percent: float | None = None
+    psc_allocation_method: str | None = None
+    project_weight_basis: str | None = None
+    determina_reference: str | None = None
+    allegato_i3_max_term_month: date | None = None
+    monitoring_cadence: str | None = None
+    has_cme_items: bool = False
+    cme_items_count: int = 0
     award_base_period: date | None = None
+    effective_award_base_period: date | None = None
     works_pre_tol: bool = False
     works_calculation_method: str = "tabella_b"
     tabella_c_motivation: str | None = None

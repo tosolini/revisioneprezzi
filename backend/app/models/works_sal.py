@@ -51,6 +51,12 @@ class WorksSal(Base):
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     period_end: Mapped[date] = mapped_column(Date, nullable=False)
     amount: Mapped[float] = mapped_column(Float, nullable=False)
+    works_net_base_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    safety_costs_sal: Mapped[float | None] = mapped_column(Float, nullable=True)
+    accounting_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="incremental"
+    )
+    dl_activation_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     sal_type: Mapped[str] = mapped_column(String(20), nullable=False, default="plurimensile")
     tol_breakdown_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     variant_id: Mapped[uuid.UUID | None] = mapped_column(
