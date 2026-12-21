@@ -289,7 +289,6 @@ export default function WorksSalChart({
           const segX2 = x1 === x2 ? x2 + 10 : x2
           const yMean = yForValue(sp.meanVal)
           const isSel = sp.sal.id === selectedSalId
-          const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
 
   return (
             <g
