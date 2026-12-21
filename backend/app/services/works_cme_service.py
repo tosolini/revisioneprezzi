@@ -586,6 +586,8 @@ def _sync_wizard_tol_and_economics(
                 state["amount"] = computed["contract_total_amount"]
                 wiz_row.field_value = json.dumps(state)
         except (json.JSONDecodeError, TypeError):
+            # Keep synchronization non-fatal if persisted wizard state is malformed or incompatible.
+            # In this case we skip updating `wizard_v2_state` and continue with DB updates above.
             pass
 
 
