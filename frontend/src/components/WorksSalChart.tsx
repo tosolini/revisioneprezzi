@@ -326,7 +326,6 @@ export default function WorksSalChart({
         {timelineMonths.map((ym, idx) => {
           const show = idx === 0 || idx === timelineMonths.length - 1 || idx % labelEvery === 0
           if (!show) return null
-          const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
 
   return (
             <text
