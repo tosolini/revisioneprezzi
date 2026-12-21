@@ -14,6 +14,6 @@ pytest-cov==7.1.0
 httpx==0.29.0
 ruff==0.17.7
 jinja2==3.1.6
-python-multipart==0.0.34
+python-multipart==0.0.36
 defusedxml==0.7.1
 setuptools>=84.2.1  # CVE-2025-47273 (78.1.1) + CVE-2026-59890 (83.0.0)
