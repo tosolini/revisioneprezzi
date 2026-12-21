@@ -415,7 +415,7 @@ def test_tabella_c_api_lifecycle_amounts_and_immutability(client, db):
 
 
 def test_tabella_c_exact_threshold_zero_revision_type_is_none(db):
-    """Al confine esatto +3,00% revision_amount == 0 non deve marcare revision_type='diminuzione'."""
+    """Al confine esatto +3,00% revision_amount == 0 non deve marcare 'diminuzione'."""
     s_a = _seed_series(db, [(date(2026, 1, 1), 100.0, True), (date(2026, 2, 1), 103.0, True)])
     try:
         res = calculate_works_sal_tabella_c_revision(
@@ -425,7 +425,9 @@ def test_tabella_c_exact_threshold_zero_revision_type_is_none(db):
             sal_period_start=date(2026, 2, 1),
             sal_period_end=date(2026, 2, 1),
             project_components=[{"tol_code": "T1", "series_id": s_a, "weight": 100.0}],
-            sal_components=[{"tol_code": "T1", "series_id": s_a, "weight": 100.0, "amount": 90000.0}],
+            sal_components=[
+                {"tol_code": "T1", "series_id": s_a, "weight": 100.0, "amount": 90000.0}
+            ],
             strict_mode=True,
         )
         assert res["activation_status"] == "activated_increase"
@@ -448,7 +450,9 @@ def _make_minimal_xlsx(rows: list[list[object]]) -> bytes:
             if isinstance(val, (int, float)):
                 cells.append(f'<c r="{col_ref}"><v>{val}</v></c>')
             else:
-                cells.append(f'<c r="{col_ref}" t="inlineStr"><is><t>{escape(str(val))}</t></is></c>')
+                cells.append(
+                    f'<c r="{col_ref}" t="inlineStr"><is><t>{escape(str(val))}</t></is></c>'
+                )
         sheet_rows.append(f'<row r="{r_i}">{"".join(cells)}</row>')
 
     sheet_xml = (
@@ -479,10 +483,15 @@ def _make_minimal_xlsx(rows: list[list[object]]) -> bytes:
     ct_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="rels" '
+        'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="xml" ContentType="application/xml"/>'
-        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument'
+        '.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument'
+        '.spreadsheetml.worksheet+xml"/>'
         '</Types>'
     )
     buf = io.BytesIO()
@@ -499,16 +508,31 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
     """CME (CSV+XLSX), ripartizione PSC, base_tender vs post-ribasso, SAL cumulativo e Report V2."""
     s_a = _seed_series(
         db,
-        [(date(2026, 1, 1), 100.0, True), (date(2026, 2, 1), 106.0, True), (date(2026, 3, 1), 108.0, True)],
+        [
+            (date(2026, 1, 1), 100.0, True),
+            (date(2026, 2, 1), 106.0, True),
+            (date(2026, 3, 1), 108.0, True),
+        ],
     )
     s_b = _seed_series(
         db,
-        [(date(2026, 1, 1), 100.0, True), (date(2026, 2, 1), 102.0, True), (date(2026, 3, 1), 102.0, True)],
+        [
+            (date(2026, 1, 1), 100.0, True),
+            (date(2026, 2, 1), 102.0, True),
+            (date(2026, 3, 1), 102.0, True),
+        ],
     )
     tol_a = f"CMA_{uuid.uuid4().hex[:5].upper()}"
     tol_b = f"CMB_{uuid.uuid4().hex[:5].upper()}"
     for seq, (tc, sid) in enumerate([(tol_a, s_a), (tol_b, s_b)], start=110):
-        db.add(TolMaster(code=tc, sequence=seq, short_description=f"Desc {tc}", full_description=f"Full {tc}"))
+        db.add(
+            TolMaster(
+                code=tc,
+                sequence=seq,
+                short_description=f"Desc {tc}",
+                full_description=f"Full {tc}",
+            )
+        )
         db.flush()
         db.add(TolIndexSeries(tol_code=tc, series_id=sid, is_active=True))
     db.commit()
@@ -527,7 +551,10 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
                 "contract_type": "works",
                 "works_pre_tol": False,
                 "works_calculation_method": "tabella_c",
-                "tol_selections": [{"code": tol_a, "weight": 80.0}, {"code": tol_b, "weight": 20.0}],
+                "tol_selections": [
+                    {"code": tol_a, "weight": 80.0},
+                    {"code": tol_b, "weight": 20.0},
+                ],
                 "amount": 100000.0,
                 "base_period": "2026-01-01",
             },
@@ -542,7 +569,10 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
                 "works_pre_tol": False,
                 "works_calculation_method": "tabella_c",
                 "tabella_c_motivation": "Det. 1/2026",
-                "tol_selections": [{"code": tol_a, "weight": 100.0}, {"code": tol_b, "weight": 0.0}],
+                "tol_selections": [
+                    {"code": tol_a, "weight": 100.0},
+                    {"code": tol_b, "weight": 0.0},
+                ],
                 "amount": 100000.0,
                 "base_period": "2026-01-01",
             },
@@ -551,13 +581,27 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
 
         # Preview XLSX parse
         xlsx_bytes = _make_minimal_xlsx([
-            ["Codice", "Descrizione", "U.M.", "Quantità", "Prezzo unitario", "Sicurezza PSC", "TOL"],
+            [
+                "Codice",
+                "Descrizione",
+                "U.M.",
+                "Quantità",
+                "Prezzo unitario",
+                "Sicurezza PSC",
+                "TOL",
+            ],
             ["V.01", "Strutture c.a.", "mc", 100, 600, 3000, tol_a],
             ["V.02", "Finiture", "mq", 400, 100, 2000, tol_b],
         ])
         r_parse = client.post(
             f"/api/v1/cases/{case_id}/works-cme/parse",
-            files={"file": ("computo.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            files={
+                "file": (
+                    "computo.xlsx",
+                    xlsx_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
         )
         assert r_parse.status_code == 200, r_parse.text
         assert r_parse.json()["items_count"] == 2
@@ -619,8 +663,20 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
                     "project_weight_basis": "base_tender",
                     "monitoring_cadence": "monthly",
                     "tol_selections": [
-                        {"code": tol_a, "weight": 60.0, "works_base_amount": 60000.0, "safety_amount_psc": 6000.0, "safety_incidence_percent": 10.0},
-                        {"code": tol_b, "weight": 40.0, "works_base_amount": 40000.0, "safety_amount_psc": 4000.0, "safety_incidence_percent": 10.0},
+                        {
+                            "code": tol_a,
+                            "weight": 60.0,
+                            "works_base_amount": 60000.0,
+                            "safety_amount_psc": 6000.0,
+                            "safety_incidence_percent": 10.0,
+                        },
+                        {
+                            "code": tol_b,
+                            "weight": 40.0,
+                            "works_base_amount": 40000.0,
+                            "safety_amount_psc": 4000.0,
+                            "safety_incidence_percent": 10.0,
+                        },
                     ],
                     "amount": 100000.0,
                     "base_period": "2026-01-01",
@@ -632,7 +688,7 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
         cme_item_a = next(i["id"] for i in imp_data["items"] if i["tol_code"] == tol_a)
         cme_item_b = next(i["id"] for i in imp_data["items"] if i["tol_code"] == tol_b)
 
-        # SAL #1 incrementale tramite cme_items: 50 mc di A1 (= 30.000 base -> 27.000 post ribasso) + 3.000 PSC = 30.000
+        # SAL #1 incrementale (cme_items): 50 mc A1 (27.000 post ribasso) + 3.000 PSC = 30.000
         r_s1 = client.post(
             f"/api/v1/cases/{case_id}/works-sals",
             json={
@@ -658,8 +714,8 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
         assert s1["result"]["economic_reconciliation"]["expected_sal_cpx"] == 30000.0
         assert s1["result"]["economic_reconciliation"]["delta"] == 0.0
 
-        # SAL #2 cumulativo: Q.tà cumulativa A1 = 80 (delta 30 mc = 18.000 base) + B1 = 200 (20.000 base) -> periodo base = 38.000
-        # 38.000 * 0.9 = 34.200 + sicurezza periodo (6.800 cumulato - 3.000 prec = 3.800) => SAL_cpx periodo = 38.000 -> cumulato = 68.000
+        # SAL #2 cumulativo: A1 = 80 (delta 30 mc = 18.000) + B1 = 200 (20.000) -> base = 38.000
+        # 38.000*0.9 = 34.200 + sicurezza (6.800-3.000 = 3.800) => periodo 38.000, cum 68.000
         r_s2 = client.post(
             f"/api/v1/cases/{case_id}/works-sals",
             json={
@@ -686,7 +742,7 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
         assert s2["safety_costs_sal"] == 3800.0
         assert s2["result"]["economic_reconciliation"]["expected_sal_cpx"] == 38000.0
 
-        # Report V2 verifica separazione netta IS (project_components) vs ISSAL (components) per SAL #1 (solo 1 TOL in ISSAL!)
+        # Report V2: separazione netta IS (project_components) vs ISSAL (components) per SAL #1
         r_rep = client.get(f"/api/v1/report/v2/cases/{case_id}?sal_id={s1['id']}")
         assert r_rep.status_code == 200
         secs = {s["title"]: s["data"] for s in r_rep.json()["sections"]}
@@ -706,10 +762,21 @@ def test_tabella_c_allegato_i3_and_manual_weights_flag(client, db):
     """Deroga Allegato I.3 Base 100 e flag Stima manuale quando mode='weights'."""
     s_a = _seed_series(
         db,
-        [(date(2026, 1, 1), 98.0, True), (date(2026, 2, 1), 100.0, True), (date(2026, 4, 1), 105.0, True)],
+        [
+            (date(2026, 1, 1), 98.0, True),
+            (date(2026, 2, 1), 100.0, True),
+            (date(2026, 4, 1), 105.0, True),
+        ],
     )
     tol_a = f"I3A_{uuid.uuid4().hex[:5]}"
-    db.add(TolMaster(code=tol_a, sequence=120, short_description="Allegato I.3", full_description="Full"))
+    db.add(
+        TolMaster(
+            code=tol_a,
+            sequence=120,
+            short_description="Allegato I.3",
+            full_description="Full",
+        )
+    )
     db.flush()
     db.add(TolIndexSeries(tol_code=tol_a, series_id=s_a, is_active=True))
     db.commit()

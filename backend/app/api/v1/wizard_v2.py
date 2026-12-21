@@ -330,7 +330,8 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
                 status_code=400,
                 detail=(
                     "Art. 5, c. 5 Allegato II.2-bis: in metodologia Tabella C è obbligatorio "
-                    "indicare la motivazione nella determina a contrarre o nei documenti iniziali di gara."
+                    "indicare la motivazione nella determina a contrarre o nei documenti "
+                    "iniziali di gara."
                 ),
             )
         if any(sel.weight <= 0 for sel in payload.tol_selections):

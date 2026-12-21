@@ -30,7 +30,7 @@ def _r4(val: float) -> float:
 
 
 def normalize_tol_code(raw: Any) -> str:
-    """Normalizza rappresentazioni comuni di codice TOL (es. '1', 'TOL 07', 'T.O.L.14') → 'TOL.14'."""
+    """Normalizza codici TOL comuni (es. '1', 'TOL 07', 'T.O.L.14') → 'TOL.14'."""
     s = str(raw or "").strip().upper()
     if not s:
         return ""
@@ -144,7 +144,7 @@ def _col_letters_to_idx(ref: str) -> int:
 
 
 def _read_xlsx_rows(content: bytes) -> list[list[str]]:
-    """Legge il primo foglio di un file .xlsx usando zipfile + defusedxml (zero dipendenze extra)."""
+    """Legge il primo foglio .xlsx tramite zipfile + defusedxml (zero dipendenze extra)."""
     with zipfile.ZipFile(io.BytesIO(content)) as zf:
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
@@ -347,7 +347,8 @@ def _check_cme_normative_warnings(
                 if pat.search(desc):
                     warnings.append(
                         f"Voce '{it['item_code']}' assegnata alla TOL generale {it['tol_code']}, "
-                        f"ma la descrizione richiama {spec_code} (Tabella C lett. a: precedenza TOL specializzate)."
+                        f"ma la descrizione richiama {spec_code} "
+                        "(Tabella C lett. a: precedenza TOL specializzate)."
                     )
                     break
     return warnings[:15]
@@ -417,7 +418,10 @@ def compute_project_tol_weights(
         raise ValueError(
             "L'importo complessivo delle lavorazioni a base di gara deve essere > 0 €."
         )
-    if any(r["works_base_amount"] <= 0 and r["safety_amount_psc_input"] <= 0 for r in normalized_rows):
+    if any(
+        r["works_base_amount"] <= 0 and r["safety_amount_psc_input"] <= 0
+        for r in normalized_rows
+    ):
         raise ValueError(
             "Tabella C p. 2: tutte le TOL individuate nel progetto devono avere importo > 0 €."
         )
@@ -631,11 +635,17 @@ def list_cme_items_with_summary(
             "items_count": 0,
             "items": [],
             "tol_allocations": [],
-            "base_works_amount_total": float(contract.base_works_amount or 0.0) if contract else 0.0,
+            "base_works_amount_total": (
+                float(contract.base_works_amount or 0.0) if contract else 0.0
+            ),
             "safety_costs_psc_total": psc_total,
             "tender_discount_percent": discount,
-            "contract_works_amount": float(contract.contract_amount_total or 0.0) if contract else 0.0,
-            "contract_total_amount": float(contract.contract_amount_total or 0.0) if contract else 0.0,
+            "contract_works_amount": (
+                float(contract.contract_amount_total or 0.0) if contract else 0.0
+            ),
+            "contract_total_amount": (
+                float(contract.contract_amount_total or 0.0) if contract else 0.0
+            ),
             "psc_allocation_method": psc_method,
             "project_weight_basis": weight_basis,
             "warnings": [],
@@ -673,10 +683,17 @@ def list_cme_items_with_summary(
         for m in db.query(TolMaster).filter(TolMaster.code.in_(list(grouped.keys()))).all()
     }
     warnings = _check_cme_normative_warnings(
-        [{"item_code": r.item_code, "description": r.description, "tol_code": r.tol_code} for r in rows],
+        [
+            {"item_code": r.item_code, "description": r.description, "tol_code": r.tol_code}
+            for r in rows
+        ],
         masters,
     )
-    if psc_method == "specific_incidence" and psc_total > 0 and abs(psc_total - eff_psc_total) > 0.05:
+    if (
+        psc_method == "specific_incidence"
+        and psc_total > 0
+        and abs(psc_total - eff_psc_total) > 0.05
+    ):
         warnings.insert(
             0,
             f"Scostamento sicurezza PSC: il totale delle voci CME ({eff_psc_total:.2f} €) "
@@ -707,7 +724,8 @@ def replace_cme_items(
     """Sostituisce le voci CME della pratica/variante, ricalcola l'allocazione PSC e i pesi TOL."""
     if _has_approved_sals(db, case_id, variant_id):
         raise PermissionError(
-            "Impossibile modificare il CME: esistono già SAL approvate collegate a questa configurazione."
+            "Impossibile modificare il CME: esistono già SAL approvate "
+            "collegate a questa configurazione."
         )
 
     codes = [normalize_tol_code(it.get("tol_code")) for it in items]

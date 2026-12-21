@@ -426,7 +426,8 @@ def _normalize_tol_breakdown(
             )
             if eff_safety < -0.01:
                 raise ValueError(
-                    "I costi della sicurezza cumulati non possono essere inferiori ai SAL precedenti."
+                    "I costi della sicurezza cumulati non possono essere inferiori "
+                    "ai SAL precedenti."
                 )
             eff_safety = max(0.0, eff_safety)
         elif raw.get("safety_costs_sal") is not None:
@@ -493,7 +494,8 @@ def _normalize_tol_breakdown(
                     if q_period < -1e-4:
                         raise ValueError(
                             f"Voce '{cme_row.item_code}': la quantità cumulata ({q_cum}) "
-                            f"è inferiore a quella già contabilizzata nei SAL precedenti ({prev_qty})."
+                            "è inferiore a quella già contabilizzata nei SAL precedenti "
+                            f"({prev_qty})."
                         )
                     q_period = max(0.0, q_period)
             else:

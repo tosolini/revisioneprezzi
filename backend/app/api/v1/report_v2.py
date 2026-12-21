@@ -269,13 +269,19 @@ def generate_report_v2(
                 "total_weight": sum(t["weight_percent"] for t in tol_details),
                 "total_amount": total_amount,
                 "base_works_amount": (
-                    contract.base_works_amount if contract and contract.base_works_amount is not None else v2_state.get("base_works_amount")
+                    contract.base_works_amount
+                    if contract and contract.base_works_amount is not None
+                    else v2_state.get("base_works_amount")
                 ),
                 "safety_costs_psc": (
-                    contract.safety_costs_psc if contract and contract.safety_costs_psc is not None else v2_state.get("safety_costs_psc")
+                    contract.safety_costs_psc
+                    if contract and contract.safety_costs_psc is not None
+                    else v2_state.get("safety_costs_psc")
                 ),
                 "tender_discount_percent": (
-                    contract.tender_discount_percent if contract and contract.tender_discount_percent is not None else v2_state.get("tender_discount_percent")
+                    contract.tender_discount_percent
+                    if contract and contract.tender_discount_percent is not None
+                    else v2_state.get("tender_discount_percent")
                 ),
                 "psc_allocation_method": (
                     (contract.psc_allocation_method if contract else None)
@@ -486,7 +492,11 @@ def generate_report_v2(
             selected_cycle = None
 
     if works_sal_mode:
-        award_bp = works_sal_summary.get("effective_award_base_period") or works_sal_summary.get("award_base_period") or v2_state.get("base_period")
+        award_bp = (
+            works_sal_summary.get("effective_award_base_period")
+            or works_sal_summary.get("award_base_period")
+            or v2_state.get("base_period")
+        )
         amounts_data = {
             "works_sal_mode": True,
             "contract_type": ct,
@@ -723,7 +733,9 @@ def generate_report_v2(
                         indices_data["project_components"] = d1["component_details"]
         else:
             indices_data.update(
-                _extract_series_evidence(formula_steps, active_res, single_sid, comp_weights or None)
+                _extract_series_evidence(
+                    formula_steps, active_res, single_sid, comp_weights or None
+                )
             )
         all_sids = list(
             dict.fromkeys(
@@ -885,7 +897,11 @@ def generate_report_v2(
             "allegato_i3_max_term_month": (
                 works_sal_summary.get("allegato_i3_max_term_month")
                 if works_sal_mode
-                else (v2_state.get("allegato_i3_max_term_month") if v2_state.get("allegato_i3_enabled") else None)
+                else (
+                    v2_state.get("allegato_i3_max_term_month")
+                    if v2_state.get("allegato_i3_enabled")
+                    else None
+                )
             ),
             "psc_allocation_method": (
                 classification_data.get("psc_allocation_method")

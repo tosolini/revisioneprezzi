@@ -131,7 +131,10 @@ def _extract_tol_dicts(raw_selections: list[Any]) -> list[dict[str, Any]]:
             continue
         code = str(item.get("code") or "").strip()
         if code:
-            entry: dict[str, Any] = {"code": code, "weight": round(float(item.get("weight") or 0.0), 4)}
+            entry: dict[str, Any] = {
+                "code": code,
+                "weight": round(float(item.get("weight") or 0.0), 4),
+            }
             for k in ("works_base_amount", "safety_amount_psc", "safety_incidence_percent"):
                 if item.get(k) is not None:
                     entry[k] = float(item[k])
