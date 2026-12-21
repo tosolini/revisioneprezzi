@@ -24,7 +24,7 @@ def _make_memory_session():
         engine,
         tables=[CaseFile.__table__, RevisionPlan.__table__],
     )
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine)(), engine
 
 
 def _create_case_and_plan(db, status: str = "draft") -> tuple[CaseFile, RevisionPlan]:
@@ -44,7 +44,7 @@ def _create_case_and_plan(db, status: str = "draft") -> tuple[CaseFile, Revision
 
 
 def test_assign_weekly_slot_spreads_days_then_hours():
-    mem_db = _make_memory_session()
+    mem_db, engine = _make_memory_session()
     try:
         assigned: list[tuple[int, int]] = []
         for _ in range(15):
@@ -63,10 +63,11 @@ def test_assign_weekly_slot_spreads_days_then_hours():
         assert assigned[14] == (0, 8)
     finally:
         mem_db.close()
+        engine.dispose()
 
 
 def test_assign_weekly_slot_covers_168_disjoint_and_wraps():
-    mem_db = _make_memory_session()
+    mem_db, engine = _make_memory_session()
     try:
         assigned: list[tuple[int, int]] = []
         for _ in range(169):
@@ -82,6 +83,7 @@ def test_assign_weekly_slot_covers_168_disjoint_and_wraps():
         assert assigned[168] == (0, 6)
     finally:
         mem_db.close()
+        engine.dispose()
 
 
 def test_activate_plan_assigns_and_preserves_slot(db):

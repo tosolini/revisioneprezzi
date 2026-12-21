@@ -7,7 +7,7 @@ import json
 import math
 from uuid import UUID
 import uuid as _uuid_mod
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -159,6 +159,15 @@ def generate_report_v2(
             else "tabella_b"
         ),
         "tabella_c_motivation": v2_state.get("tabella_c_motivation"),
+        "determina_reference": (
+            (contract.determina_reference if contract else None)
+            or v2_state.get("determina_reference")
+        ),
+        "monitoring_cadence": (
+            (contract.monitoring_cadence if contract else None)
+            or v2_state.get("monitoring_cadence")
+            or ("at_sal" if ct == "works" else None)
+        ),
     }
 
     sections.append(ReportSection(title="Dati Contratto", data=contract_data, order=1))
@@ -186,14 +195,27 @@ def generate_report_v2(
         tol_rows: list[tuple[str, float]] = [
             (ta.tol_code, float(ta.weight_percent)) for ta in tol_assignments
         ]
+        tol_econ_by_code: dict[str, dict] = {
+            ta.tol_code: {
+                "works_base_amount": ta.works_base_amount,
+                "safety_amount_psc": ta.safety_amount_psc,
+                "safety_incidence_percent": ta.safety_incidence_percent,
+                "amount_allocated": ta.amount_allocated,
+            }
+            for ta in tol_assignments
+        }
         if not tol_rows and not v2_state.get("works_pre_tol") and isinstance(
             v2_state.get("tol_selections"), list
         ):
             for sel in v2_state["tol_selections"]:
                 if isinstance(sel, dict) and sel.get("code"):
-                    tol_rows.append(
-                        (str(sel["code"]), float(sel.get("weight") or 0.0))
-                    )
+                    c_code = str(sel["code"])
+                    tol_rows.append((c_code, float(sel.get("weight") or 0.0)))
+                    tol_econ_by_code[c_code] = {
+                        "works_base_amount": sel.get("works_base_amount"),
+                        "safety_amount_psc": sel.get("safety_amount_psc"),
+                        "safety_incidence_percent": sel.get("safety_incidence_percent"),
+                    }
 
         tol_codes = list({code for code, _ in tol_rows})
         tol_masters_by_code = (
@@ -226,6 +248,7 @@ def generate_report_v2(
             if tol_series and tol_series.series_id:
                 tol_code_by_series[tol_series.series_id] = tol_code
 
+            econ = tol_econ_by_code.get(tol_code, {})
             tol_details.append(
                 {
                     "code": tol_code,
@@ -233,6 +256,9 @@ def generate_report_v2(
                     "description": tol_master.short_description if tol_master else tol_code,
                     "series_id": tol_series.series_id if tol_series else None,
                     "amount": round(amount, 2) if amount is not None else None,
+                    "works_base_amount": econ.get("works_base_amount"),
+                    "safety_amount_psc": econ.get("safety_amount_psc"),
+                    "safety_incidence_percent": econ.get("safety_incidence_percent"),
                 }
             )
 
@@ -242,6 +268,25 @@ def generate_report_v2(
                 "items": tol_details,
                 "total_weight": sum(t["weight_percent"] for t in tol_details),
                 "total_amount": total_amount,
+                "base_works_amount": (
+                    contract.base_works_amount if contract and contract.base_works_amount is not None else v2_state.get("base_works_amount")
+                ),
+                "safety_costs_psc": (
+                    contract.safety_costs_psc if contract and contract.safety_costs_psc is not None else v2_state.get("safety_costs_psc")
+                ),
+                "tender_discount_percent": (
+                    contract.tender_discount_percent if contract and contract.tender_discount_percent is not None else v2_state.get("tender_discount_percent")
+                ),
+                "psc_allocation_method": (
+                    (contract.psc_allocation_method if contract else None)
+                    or v2_state.get("psc_allocation_method")
+                    or "proportional"
+                ),
+                "project_weight_basis": (
+                    (contract.project_weight_basis if contract else None)
+                    or v2_state.get("project_weight_basis")
+                    or "base_tender"
+                ),
             }
         else:
             indices_cfg = v2_state.get("indices_config")
@@ -441,7 +486,7 @@ def generate_report_v2(
             selected_cycle = None
 
     if works_sal_mode:
-        award_bp = works_sal_summary.get("award_base_period") or v2_state.get("base_period")
+        award_bp = works_sal_summary.get("effective_award_base_period") or works_sal_summary.get("award_base_period") or v2_state.get("base_period")
         amounts_data = {
             "works_sal_mode": True,
             "contract_type": ct,
@@ -451,10 +496,32 @@ def generate_report_v2(
                 or works_sal_summary.get("contract_amount")
                 or total_amount
             ),
+            "base_works_amount": works_sal_summary.get("base_works_amount"),
+            "safety_costs_psc": works_sal_summary.get("safety_costs_psc"),
+            "tender_discount_percent": works_sal_summary.get("tender_discount_percent"),
+            "psc_allocation_method": works_sal_summary.get("psc_allocation_method"),
+            "project_weight_basis": works_sal_summary.get("project_weight_basis"),
+            "has_cme_items": works_sal_summary.get("has_cme_items", False),
+            "cme_items_count": works_sal_summary.get("cme_items_count", 0),
+            "original_award_base_period": works_sal_summary.get("award_base_period"),
+            "effective_award_base_period": works_sal_summary.get("effective_award_base_period"),
+            "allegato_i3_max_term_month": works_sal_summary.get("allegato_i3_max_term_month"),
             "revisable_amount": (
                 active_sal["amount"]
                 if active_sal is not None
                 else (works_sal_summary.get("contract_amount") or total_amount)
+            ),
+            "active_sal_works_net_base": (
+                active_sal.get("works_net_base_amount") if active_sal else None
+            ),
+            "active_sal_safety_costs": (
+                active_sal.get("safety_costs_sal") if active_sal else None
+            ),
+            "active_sal_accounting_mode": (
+                active_sal.get("accounting_mode") if active_sal else None
+            ),
+            "active_sal_dl_activation_date": (
+                active_sal.get("dl_activation_date") if active_sal else None
             ),
             "base_period": award_bp,
             "comparison_period": active_sal["period_end"] if active_sal else None,
@@ -569,6 +636,7 @@ def generate_report_v2(
                 or works_sal_summary.get("works_calculation_method", "tabella_b")
             ),
             "tabella_c_motivation": works_sal_summary.get("tabella_c_motivation"),
+            "determina_reference": works_sal_summary.get("determina_reference"),
             "active_variant": active_var_info,
             "award_base_period": award_dt.isoformat() if award_dt else base_period_val,
             "synthetic_index_base": 100.0 if comp_weights else None,
@@ -597,6 +665,34 @@ def generate_report_v2(
             "plurimensile_detail": (
                 active_res.get("plurimensile_detail") if active_res else None
             ),
+            "is_manual_estimate": (
+                bool(active_res.get("is_manual_estimate"))
+                if active_res
+                else bool(
+                    isinstance((active_sal or {}).get("tol_breakdown"), dict)
+                    and active_sal["tol_breakdown"].get("is_manual_estimate")
+                )
+            ),
+            "tol_breakdown_mode": (
+                active_res.get("tol_breakdown_mode")
+                if active_res
+                else (
+                    active_sal["tol_breakdown"].get("mode")
+                    if active_sal and isinstance(active_sal.get("tol_breakdown"), dict)
+                    else None
+                )
+            ),
+            "accounting_mode": (
+                active_res.get("accounting_mode")
+                if active_res
+                else (active_sal.get("accounting_mode") if active_sal else None)
+            ),
+            "economic_reconciliation": (
+                active_res.get("economic_reconciliation") if active_res else None
+            ),
+            "cme_entries_detail": (
+                active_res.get("cme_entries_detail") if active_res else None
+            ),
         }
         formula_steps = (
             active_res.get("steps")
@@ -604,9 +700,31 @@ def generate_report_v2(
             else []
         )
         single_sid = next(iter(comp_weights)) if len(comp_weights) == 1 else None
-        indices_data.update(
-            _extract_series_evidence(formula_steps, active_res, single_sid, comp_weights or None)
-        )
+        if indices_data["calculation_method"] == "tabella_c" and active_res:
+            issal_comps = active_res.get("weighted_component_variations")
+            if not issal_comps and len(formula_steps) > 2 and isinstance(formula_steps[2], dict):
+                d2 = formula_steps[2].get("details")
+                if isinstance(d2, dict) and isinstance(d2.get("component_details"), list):
+                    issal_comps = d2["component_details"]
+            if issal_comps:
+                indices_data["components"] = issal_comps
+            if len(formula_steps) > 2 and isinstance(formula_steps[2], dict):
+                d2 = formula_steps[2].get("details")
+                indices_data["calc_math"] = formula_steps[2].get("calculation") or (
+                    d2.get("calculation") if isinstance(d2, dict) else None
+                )
+            if len(formula_steps) > 1 and isinstance(formula_steps[1], dict):
+                d1 = formula_steps[1].get("details")
+                indices_data["project_calc_math"] = formula_steps[1].get("calculation") or (
+                    d1.get("calculation") if isinstance(d1, dict) else None
+                )
+                if not indices_data.get("project_components") and isinstance(d1, dict):
+                    if isinstance(d1.get("component_details"), list):
+                        indices_data["project_components"] = d1["component_details"]
+        else:
+            indices_data.update(
+                _extract_series_evidence(formula_steps, active_res, single_sid, comp_weights or None)
+            )
         all_sids = list(
             dict.fromkeys(
                 _collect_report_series_ids(indices_data) + list(comp_weights.keys())
@@ -758,6 +876,32 @@ def generate_report_v2(
             "tabella_c_motivation": (
                 contract_data["tabella_c_motivation"] if contract_type == "works" else None
             ),
+            "determina_reference": (
+                contract_data["determina_reference"] if contract_type == "works" else None
+            ),
+            "monitoring_cadence": (
+                contract_data["monitoring_cadence"] if contract_type == "works" else None
+            ),
+            "allegato_i3_max_term_month": (
+                works_sal_summary.get("allegato_i3_max_term_month")
+                if works_sal_mode
+                else (v2_state.get("allegato_i3_max_term_month") if v2_state.get("allegato_i3_enabled") else None)
+            ),
+            "psc_allocation_method": (
+                classification_data.get("psc_allocation_method")
+                if contract_type == "works" and classification_data
+                else None
+            ),
+            "project_weight_basis": (
+                classification_data.get("project_weight_basis")
+                if contract_type == "works" and classification_data
+                else None
+            ),
+            "dl_activation_date": (
+                active_sal.get("dl_activation_date")
+                if works_sal_mode and active_sal
+                else None
+            ),
         }
 
     sections.append(ReportSection(title="Parametri Normativi", data=normative_params, order=5))
@@ -780,6 +924,28 @@ def generate_report_v2(
                     active_res.get("tabella_c_motivation")
                     or works_sal_summary.get("tabella_c_motivation")
                 ),
+                "determina_reference": (
+                    active_res.get("determina_reference")
+                    or works_sal_summary.get("determina_reference")
+                ),
+                "allegato_i3_max_term_month": (
+                    active_res.get("allegato_i3_max_term_month")
+                    or works_sal_summary.get("allegato_i3_max_term_month")
+                ),
+                "monitoring_cadence": (
+                    active_res.get("monitoring_cadence")
+                    or works_sal_summary.get("monitoring_cadence")
+                ),
+                "dl_activation_date": (
+                    active_res.get("dl_activation_date")
+                    or active_sal.get("dl_activation_date")
+                ),
+                "dl_activation_note": active_res.get("dl_activation_note"),
+                "economic_reconciliation": active_res.get("economic_reconciliation"),
+                "cme_entries_detail": active_res.get("cme_entries_detail"),
+                "tol_breakdown_mode": active_res.get("tol_breakdown_mode"),
+                "accounting_mode": active_res.get("accounting_mode"),
+                "is_manual_estimate": bool(active_res.get("is_manual_estimate")),
                 "active_sal_variant": active_res.get("variant_info"),
                 "works_sals": works_sals_list,
                 "works_sal_summary": works_sal_summary,
@@ -914,7 +1080,7 @@ def generate_report_v2(
         case_id=str(case_id),
         sections=sections,
         calculation_result=None,
-        generated_at=datetime.utcnow().isoformat(),
+        generated_at=datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
     )
 
     # Immutabilità per ciclo: se è stato richiesto un ciclo e esiste uno
@@ -1049,6 +1215,9 @@ def _collect_report_series_ids(indices_data: dict) -> list[str]:
     for comp in indices_data.get("components") or []:
         if isinstance(comp, dict) and comp.get("series_id"):
             ids.append(comp["series_id"])
+    for comp in indices_data.get("project_components") or []:
+        if isinstance(comp, dict) and comp.get("series_id"):
+            ids.append(comp["series_id"])
     for group in indices_data.get("multi_components") or []:
         if not isinstance(group, dict):
             continue
@@ -1132,8 +1301,11 @@ def _extract_series_evidence(
                 entry["series_id"] = details.get("serie")
             if isinstance(details.get("component_details"), list) and "components" not in entry:
                 entry["components"] = details["component_details"]
-                if details.get("calculation"):
-                    entry["calc_math"] = details["calculation"]
+                calc_str = details.get("calculation") or (
+                    step.get("calculation") if isinstance(step, dict) else None
+                )
+                if calc_str:
+                    entry["calc_math"] = calc_str
             elif (
                 isinstance(details.get("componenti"), dict)
                 and details["componenti"]

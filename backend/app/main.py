@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -20,6 +21,7 @@ from app.api.v1 import (
     tol,
     user_settings,
     wizard_v2,
+    works_cme,
     works_sal,
     revision_plans,
     scheduler,
@@ -29,7 +31,14 @@ from app.core.health import health_status
 from app.models import *  # noqa: F401, F403
 from app.services.auto_seed import auto_seed
 
-app = FastAPI(title=settings.app_name, debug=settings.debug)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    auto_seed()
+    yield
+
+
+app = FastAPI(title=settings.app_name, debug=settings.debug, lifespan=lifespan)
 
 app.include_router(calc.router, prefix="/api/v1")
 app.include_router(calculation_v2.router, prefix="/api/v1")
@@ -46,15 +55,11 @@ app.include_router(cpv.router, prefix="/api/v1")
 app.include_router(user_settings.router, prefix="/api/v1")
 app.include_router(tol.router, prefix="/api/v1")
 app.include_router(wizard_v2.router, prefix="/api/v1")
+app.include_router(works_cme.router, prefix="/api/v1")
 app.include_router(works_sal.router, prefix="/api/v1")
 app.include_router(revision_plans.router, prefix="/api/v1")
 app.include_router(scheduler.router, prefix="/api/v1")
 
-
-@app.on_event("startup")
-def on_startup():
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    auto_seed()
 
 
 @app.exception_handler(DataError)

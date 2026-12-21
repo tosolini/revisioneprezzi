@@ -1,8 +1,9 @@
 import type { ComponentProps } from 'react'
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import ContractTypeSelector from '../components/ContractTypeSelector'
 import TolSelector from '../components/TolSelector'
+import WorksCmeEditor from '../components/WorksCmeEditor'
 import SalTolBreakdownInput, {
   WorksSalTolBreakdown,
   isTolBreakdownValid,
@@ -67,6 +68,9 @@ function isLikelyNonConstructionIndex(
 interface TolSelection {
   code: string
   weight: number
+  works_base_amount?: number | null
+  safety_amount_psc?: number | null
+  safety_incidence_percent?: number | null
 }
 
 interface CpvSelection {
@@ -151,6 +155,16 @@ interface WizardData {
   works_pre_tol?: boolean
   works_calculation_method?: 'tabella_b' | 'tabella_c'
   tabella_c_motivation?: string
+  determina_reference?: string
+  tender_docs_tabella_c_explicit?: boolean
+  base_works_amount?: number | null
+  safety_costs_psc?: number | null
+  tender_discount_percent?: number | null
+  psc_allocation_method?: 'proportional' | 'specific_incidence'
+  project_weight_basis?: 'base_tender' | 'award_post_discount'
+  allegato_i3_enabled?: boolean
+  allegato_i3_max_term_month?: string
+  monitoring_cadence?: 'at_sal' | 'monthly' | 'quarterly'
   pre_tol_threshold_override?: number | null
   pre_tol_recognition_override?: number | null
   cpv_selections: CpvSelection[]
@@ -172,6 +186,10 @@ interface WizardData {
   sal1_period_start?: string
   sal1_period_end?: string
   sal1_amount?: number
+  sal1_accounting_mode?: 'incremental' | 'cumulative'
+  sal1_safety_costs_sal?: number | null
+  sal1_cumulative_amount?: number | null
+  sal1_dl_activation_date?: string
   sal1_tol_breakdown?: WorksSalTolBreakdown
 }
 
@@ -1002,6 +1020,7 @@ function resolveWorksPreTolRegime(basePeriod: string | undefined | null): {
 
 export default function CaseWizardV2() {
   const { id } = useParams()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const [currentStep, setCurrentStep] = useState(1)
   const printRef = useRef<HTMLDivElement>(null)
@@ -1023,6 +1042,16 @@ export default function CaseWizardV2() {
     works_pre_tol: false,
     works_calculation_method: 'tabella_b',
     tabella_c_motivation: '',
+    determina_reference: '',
+    tender_docs_tabella_c_explicit: false,
+    base_works_amount: null,
+    safety_costs_psc: null,
+    tender_discount_percent: null,
+    psc_allocation_method: 'proportional',
+    project_weight_basis: 'base_tender',
+    allegato_i3_enabled: false,
+    allegato_i3_max_term_month: '',
+    monitoring_cadence: 'at_sal',
     cpv_selections: [],
     cpv_override_reasons: {},
     ateco_selections: [],
@@ -1159,6 +1188,9 @@ export default function CaseWizardV2() {
             ? s['tol_selections'].filter(isRecord).map(x => ({
                 code: String(x['code'] ?? ''),
                 weight: asNumber(x['weight']) ?? 0,
+                works_base_amount: asNumber(x['works_base_amount']),
+                safety_amount_psc: asNumber(x['safety_amount_psc']),
+                safety_incidence_percent: asNumber(x['safety_incidence_percent']),
               }))
             : [],
           works_pre_tol: s['works_pre_tol'] === true,
@@ -1168,6 +1200,27 @@ export default function CaseWizardV2() {
               : 'tabella_b',
           tabella_c_motivation:
             typeof s['tabella_c_motivation'] === 'string' ? s['tabella_c_motivation'] : '',
+          determina_reference:
+            typeof s['determina_reference'] === 'string' ? s['determina_reference'] : '',
+          tender_docs_tabella_c_explicit: s['tender_docs_tabella_c_explicit'] === true,
+          base_works_amount: asNumber(s['base_works_amount']),
+          safety_costs_psc: asNumber(s['safety_costs_psc']),
+          tender_discount_percent: asNumber(s['tender_discount_percent']),
+          psc_allocation_method:
+            s['psc_allocation_method'] === 'specific_incidence'
+              ? 'specific_incidence'
+              : 'proportional',
+          project_weight_basis:
+            s['project_weight_basis'] === 'award_post_discount'
+              ? 'award_post_discount'
+              : 'base_tender',
+          allegato_i3_enabled: s['allegato_i3_enabled'] === true,
+          allegato_i3_max_term_month:
+            typeof s['allegato_i3_max_term_month'] === 'string' ? s['allegato_i3_max_term_month'] : '',
+          monitoring_cadence:
+            s['monitoring_cadence'] === 'monthly' || s['monitoring_cadence'] === 'quarterly'
+              ? s['monitoring_cadence']
+              : 'at_sal',
           pre_tol_threshold_override: asNumber(s['pre_tol_threshold_override']),
           pre_tol_recognition_override: asNumber(s['pre_tol_recognition_override']),
           cpv_selections: cpvSelections,
@@ -1189,11 +1242,22 @@ export default function CaseWizardV2() {
           sal1_period_start: typeof s['sal1_period_start'] === 'string' ? s['sal1_period_start'] : '',
           sal1_period_end: typeof s['sal1_period_end'] === 'string' ? s['sal1_period_end'] : '',
           sal1_amount: asNumber(s['sal1_amount']) ?? undefined,
+          sal1_accounting_mode:
+            s['sal1_accounting_mode'] === 'cumulative' ? 'cumulative' : 'incremental',
+          sal1_safety_costs_sal: asNumber(s['sal1_safety_costs_sal']),
+          sal1_cumulative_amount: asNumber(s['sal1_cumulative_amount']),
+          sal1_dl_activation_date:
+            typeof s['sal1_dl_activation_date'] === 'string' ? s['sal1_dl_activation_date'] : '',
           sal1_tol_breakdown: isRecord(s['sal1_tol_breakdown'])
             ? (s['sal1_tol_breakdown'] as unknown as WorksSalTolBreakdown)
             : undefined,
         })
-        const nextLoadedStep = asNumber(s['current_step']) ?? 1
+        const rawStepParam = Number(searchParams.get('step'))
+        const hasValidStepParam =
+          Number.isInteger(rawStepParam) && rawStepParam >= 1 && rawStepParam <= 5
+        const nextLoadedStep = hasValidStepParam
+          ? rawStepParam
+          : (asNumber(s['current_step']) ?? 1)
         setCurrentStep(nextLoadedStep)
         setInitialLoading(false)
         if (normType === 'works' && nextLoadedStep < 5) {
@@ -1241,12 +1305,12 @@ export default function CaseWizardV2() {
       .catch(() => {})
   }, [id])
 
-  const saveWizardState = useCallback(async (nextStep?: number) => {
-    if (!id) return
+  const saveWizardState = useCallback(async (nextStep?: number): Promise<boolean> => {
+    if (!id) return true
     const d = dataRef.current
     const primary = d.cpv_selections[0]
     try {
-      await fetch(`/api/v1/cases/${id}/wizard-v2`, {
+      const res = await fetch(`/api/v1/cases/${id}/wizard-v2`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1265,6 +1329,19 @@ export default function CaseWizardV2() {
           works_calculation_method:
             d.works_pre_tol ? 'tabella_b' : (d.works_calculation_method ?? 'tabella_b'),
           tabella_c_motivation: d.tabella_c_motivation?.trim() || null,
+          determina_reference: d.determina_reference?.trim() || null,
+          tender_docs_tabella_c_explicit: d.tender_docs_tabella_c_explicit === true,
+          base_works_amount: d.base_works_amount ?? null,
+          safety_costs_psc: d.safety_costs_psc ?? null,
+          tender_discount_percent: d.tender_discount_percent ?? null,
+          psc_allocation_method: d.psc_allocation_method ?? 'proportional',
+          project_weight_basis: d.project_weight_basis ?? 'base_tender',
+          allegato_i3_enabled: d.allegato_i3_enabled === true,
+          allegato_i3_max_term_month:
+            d.allegato_i3_enabled && d.allegato_i3_max_term_month
+              ? d.allegato_i3_max_term_month
+              : null,
+          monitoring_cadence: d.monitoring_cadence ?? 'at_sal',
           pre_tol_threshold_override: d.pre_tol_threshold_override ?? null,
           pre_tol_recognition_override: d.pre_tol_recognition_override ?? null,
           cpv_code: primary?.cpv_code || d.cpv_code || null,
@@ -1285,6 +1362,22 @@ export default function CaseWizardV2() {
           sal1_period_start: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_period_start || null) : null,
           sal1_period_end: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_period_end || null) : null,
           sal1_amount: d.contract_type === 'works' && d.sal1_enabled ? (d.sal1_amount ?? null) : null,
+          sal1_accounting_mode:
+            d.contract_type === 'works' && d.sal1_enabled
+              ? (d.sal1_accounting_mode ?? 'incremental')
+              : 'incremental',
+          sal1_safety_costs_sal:
+            d.contract_type === 'works' && d.sal1_enabled
+              ? (d.sal1_safety_costs_sal ?? null)
+              : null,
+          sal1_cumulative_amount:
+            d.contract_type === 'works' && d.sal1_enabled
+              ? (d.sal1_cumulative_amount ?? null)
+              : null,
+          sal1_dl_activation_date:
+            d.contract_type === 'works' && d.sal1_enabled
+              ? (d.sal1_dl_activation_date || null)
+              : null,
           sal1_tol_breakdown:
             d.contract_type === 'works' &&
             !d.works_pre_tol &&
@@ -1295,8 +1388,21 @@ export default function CaseWizardV2() {
               : null,
         })
       })
+      if (!res.ok) {
+        const errBody: unknown = await res.json().catch(() => ({}))
+        const detail =
+          isRecord(errBody) && typeof errBody['detail'] === 'string'
+            ? errBody['detail']
+            : `Errore salvataggio pratica (HTTP ${res.status})`
+        setError(detail)
+        return false
+      }
+      setError('')
+      return true
     } catch (err) {
       console.error('Errore salvataggio wizard:', err)
+      setError('Errore di rete durante il salvataggio della pratica')
+      return false
     }
   }, [id, currentStep])
   const setDataField = <K extends keyof WizardData>(field: K, value: WizardData[K]) => {
@@ -2112,6 +2218,19 @@ export default function CaseWizardV2() {
               works_calculation_method:
                 data.works_pre_tol ? 'tabella_b' : (data.works_calculation_method ?? 'tabella_b'),
               tabella_c_motivation: data.tabella_c_motivation?.trim() || null,
+              determina_reference: data.determina_reference?.trim() || null,
+              tender_docs_tabella_c_explicit: data.tender_docs_tabella_c_explicit === true,
+              base_works_amount: data.base_works_amount ?? null,
+              safety_costs_psc: data.safety_costs_psc ?? null,
+              tender_discount_percent: data.tender_discount_percent ?? null,
+              psc_allocation_method: data.psc_allocation_method ?? 'proportional',
+              project_weight_basis: data.project_weight_basis ?? 'base_tender',
+              allegato_i3_enabled: data.allegato_i3_enabled === true,
+              allegato_i3_max_term_month:
+                data.allegato_i3_enabled && data.allegato_i3_max_term_month
+                  ? data.allegato_i3_max_term_month
+                  : null,
+              monitoring_cadence: data.monitoring_cadence ?? 'at_sal',
               pre_tol_threshold_override: data.pre_tol_threshold_override ?? null,
               pre_tol_recognition_override: data.pre_tol_recognition_override ?? null,
               cpv_code: null,
@@ -2130,6 +2249,10 @@ export default function CaseWizardV2() {
               sal1_period_start: data.sal1_enabled ? (data.sal1_period_start || null) : null,
               sal1_period_end: data.sal1_enabled ? (data.sal1_period_end || null) : null,
               sal1_amount: data.sal1_enabled ? (data.sal1_amount ?? null) : null,
+              sal1_accounting_mode: data.sal1_enabled ? (data.sal1_accounting_mode ?? 'incremental') : 'incremental',
+              sal1_safety_costs_sal: data.sal1_enabled ? (data.sal1_safety_costs_sal ?? null) : null,
+              sal1_cumulative_amount: data.sal1_enabled ? (data.sal1_cumulative_amount ?? null) : null,
+              sal1_dl_activation_date: data.sal1_enabled ? (data.sal1_dl_activation_date || null) : null,
               sal1_tol_breakdown:
                 !data.works_pre_tol &&
                 data.works_calculation_method === 'tabella_c' &&
@@ -2162,6 +2285,9 @@ export default function CaseWizardV2() {
               period_start: data.sal1_period_start,
               period_end: data.sal1_period_end,
               amount: data.sal1_amount!,
+              accounting_mode: data.sal1_accounting_mode || 'incremental',
+              safety_costs_sal: data.sal1_safety_costs_sal ?? null,
+              dl_activation_date: data.sal1_dl_activation_date || null,
             }
             if (!data.works_pre_tol && data.works_calculation_method === 'tabella_c') {
               salPayload.tol_breakdown = syncBreakdownWithProjectTols(data.sal1_tol_breakdown, projTols)
@@ -2513,12 +2639,18 @@ export default function CaseWizardV2() {
           const sels = data.tol_selections ?? []
           if (sels.length === 0) return false
           const total = sels.reduce((sum, s) => sum + (s.weight ?? 0), 0)
-          return Math.abs(total - 100) < 0.01
+          if (Math.abs(total - 100) >= 0.01) return false
+          if (data.works_calculation_method === 'tabella_c') {
+            if (!(data.tabella_c_motivation ?? '').trim()) return false
+            if (sels.some(s => (s.weight ?? 0) <= 0)) return false
+          }
+          return true
         }
         return data.cpv_selections.length > 0
       case 3:
         if (data.contract_type === 'works') {
           if (!(data.amount > 0 && data.base_period !== '')) return false
+          if (data.allegato_i3_enabled && !data.allegato_i3_max_term_month) return false
           if (data.sal1_enabled) {
             const basicOk = (
               (data.sal1_amount ?? 0) > 0
@@ -2551,7 +2683,12 @@ export default function CaseWizardV2() {
           const sels = data.tol_selections ?? []
           if (sels.length === 0) return false
           const total = sels.reduce((sum, s) => sum + (s.weight ?? 0), 0)
-          return Math.abs(total - 100) < 0.01
+          if (Math.abs(total - 100) >= 0.01) return false
+          if (data.works_calculation_method === 'tabella_c') {
+            if (!(data.tabella_c_motivation ?? '').trim()) return false
+            if (sels.some(s => (s.weight ?? 0) <= 0)) return false
+          }
+          return true
         }
         return data.contract_type !== '' && data.cpv_selections.length > 0 && !mappingLoading && mappingIssues().length === 0
       default:
@@ -2561,7 +2698,8 @@ export default function CaseWizardV2() {
 
   const handleNext = async () => {
     if (currentStep < 4) {
-      await saveWizardState(currentStep + 1)
+      const ok = await saveWizardState(currentStep + 1)
+      if (!ok) return
       setCurrentStep(prev => Math.min(prev + 1, totalSteps))
     } else if (currentStep === 4) {
       await executeCalculation()
@@ -3673,38 +3811,130 @@ export default function CaseWizardV2() {
                           })}
                         </div>
                         {method === 'tabella_c' && (
-                          <div>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
-                              Motivazione scelta Tabella C nella determina a contrarre (Art. 5, c. 5)
-                            </label>
-                            <input
-                              type="text"
-                              value={data.tabella_c_motivation ?? ''}
-                              disabled={hasApprovedSal}
-                              onChange={e => setDataField('tabella_c_motivation', e.target.value)}
-                              placeholder="es. Prevalenza di lavorazioni eterogenee eseguite in fasi temporali distinte (Det. a contrarre n. .../2026)"
-                              style={{
-                                width: '100%',
-                                padding: '8px 10px',
-                                borderRadius: 8,
-                                border: '1px solid var(--color-border)',
-                                background: 'var(--color-bg-input)',
-                                color: 'var(--color-text-primary)',
-                                fontSize: 12.5,
-                                boxSizing: 'border-box',
-                              }}
-                            />
-                            <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
-                              La metodologia alternativa deve essere prevista nei documenti di gara iniziali, motivata nella determina a contrarre e non è modificabile in esecuzione. I pesi TOL di progetto sotto indicati devono comprendere la quota PSC sicurezza ripartita (Tabella C, p. 1, lett. b–c).
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
+                                  Estremi determina a contrarre / documenti gara
+                                </label>
+                                <input
+                                  type="text"
+                                  value={data.determina_reference ?? ''}
+                                  disabled={hasApprovedSal}
+                                  onChange={e => setDataField('determina_reference', e.target.value)}
+                                  placeholder="es. Det. a contrarre n. 42 del 15/01/2026"
+                                  style={{
+                                    width: '100%',
+                                    padding: '8px 10px',
+                                    borderRadius: 8,
+                                    border: '1px solid var(--color-border)',
+                                    background: 'var(--color-bg-input)',
+                                    color: 'var(--color-text-primary)',
+                                    fontSize: 12.5,
+                                    boxSizing: 'border-box',
+                                  }}
+                                />
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: 6 }}>
+                                <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center', fontSize: 12, fontWeight: 600, cursor: hasApprovedSal ? 'not-allowed' : 'pointer' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={data.tender_docs_tabella_c_explicit === true}
+                                    disabled={hasApprovedSal}
+                                    onChange={e => setDataField('tender_docs_tabella_c_explicit', e.target.checked)}
+                                  />
+                                  Tabella C espressamente prevista nei documenti iniziali di gara
+                                </label>
+                              </div>
+                            </div>
+                            <div>
+                              <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
+                                Motivazione scelta Tabella C nella determina a contrarre (Art. 5, c. 5 · obbligatoria)
+                              </label>
+                              <input
+                                type="text"
+                                value={data.tabella_c_motivation ?? ''}
+                                disabled={hasApprovedSal}
+                                onChange={e => setDataField('tabella_c_motivation', e.target.value)}
+                                placeholder="es. Prevalenza di lavorazioni eterogenee eseguite in fasi temporali distinte (Det. a contrarre n. .../2026)"
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 10px',
+                                  borderRadius: 8,
+                                  border: (data.tabella_c_motivation ?? '').trim() ? '1px solid var(--color-border)' : '1.5px solid var(--color-border-warning, #f59e0b)',
+                                  background: 'var(--color-bg-input)',
+                                  color: 'var(--color-text-primary)',
+                                  fontSize: 12.5,
+                                  boxSizing: 'border-box',
+                                }}
+                              />
+                              {!(data.tabella_c_motivation ?? '').trim() && (
+                                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--color-text-warning, #92400e)', marginTop: 4 }}>
+                                  Inserisci la motivazione nella determina a contrarre per procedere al Passo 3.
+                                </div>
+                              )}
+                              <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
+                                La metodologia alternativa deve essere prevista nei documenti di gara iniziali, motivata nella determina a contrarre e non è modificabile in esecuzione. I pesi TOL di progetto sotto indicati devono comprendere la quota PSC sicurezza ripartita (Tabella C, p. 1, lett. b–c).
+                              </div>
                             </div>
                           </div>
                         )}
                       </div>
+                      {id && method === 'tabella_c' && (
+                        <WorksCmeEditor
+                          caseId={id}
+                          disabled={hasApprovedSal}
+                          worksMethod={method}
+                          baseWorksAmount={data.base_works_amount ?? null}
+                          safetyCostsPsc={data.safety_costs_psc ?? null}
+                          tenderDiscountPercent={data.tender_discount_percent ?? null}
+                          pscAllocationMethod={data.psc_allocation_method ?? 'proportional'}
+                          projectWeightBasis={data.project_weight_basis ?? 'base_tender'}
+                          currentTolSelections={data.tol_selections || []}
+                          onEconomicsChange={patch => {
+                            setData(prev => ({
+                              ...prev,
+                              ...(patch.base_works_amount !== undefined ? { base_works_amount: patch.base_works_amount } : {}),
+                              ...(patch.safety_costs_psc !== undefined ? { safety_costs_psc: patch.safety_costs_psc } : {}),
+                              ...(patch.tender_discount_percent !== undefined ? { tender_discount_percent: patch.tender_discount_percent } : {}),
+                              ...(patch.psc_allocation_method !== undefined ? { psc_allocation_method: patch.psc_allocation_method } : {}),
+                              ...(patch.project_weight_basis !== undefined ? { project_weight_basis: patch.project_weight_basis } : {}),
+                              ...(patch.amount !== undefined && patch.amount > 0 ? { amount: patch.amount } : {}),
+                            }))
+                          }}
+                          onTolSelectionsSynced={selections => {
+                            setData(prev => {
+                              const nextSal1 = prev.sal1_tol_breakdown
+                                ? syncBreakdownWithProjectTols(
+                                    prev.sal1_tol_breakdown,
+                                    selections.map(s => ({ code: s.code, weight_percent: s.weight })),
+                                  )
+                                : prev.sal1_tol_breakdown
+                              return {
+                                ...prev,
+                                tol_selections: selections,
+                                sal1_tol_breakdown: nextSal1,
+                              }
+                            })
+                          }}
+                        />
+                      )}
                       <TolSelector
                         value={data.tol_selections || []}
-                        onChange={selections => setDataField('tol_selections', selections)}
+                        onChange={selections => {
+                          setData(prev => {
+                            const nextSal1 = prev.sal1_tol_breakdown
+                              ? syncBreakdownWithProjectTols(
+                                  prev.sal1_tol_breakdown,
+                                  selections.map(s => ({ code: s.code, weight_percent: s.weight })),
+                                )
+                              : prev.sal1_tol_breakdown
+                            return { ...prev, tol_selections: selections, sal1_tol_breakdown: nextSal1 }
+                          })
+                        }}
                         multiSelect={true}
                         worksMethod={method}
+                        forbidZeroWeight={method === 'tabella_c'}
                       />
                     </div>
                   )
@@ -4145,6 +4375,42 @@ export default function CaseWizardV2() {
                     ? 'Mese di aggiudicazione della miglior offerta (mo) che fissa tutti gli indici a 100 (Tabella B, punti 2 e 3) — salvo scadenza del termine massimo ex Allegato I.3 in caso di proroga/sospensione.'
                     : <>Seleziona dalle tendine il mese del provvedimento di aggiudicazione (Art. 12, c. 1) — salvo scadenza del termine massimo ex Allegato I.3 in caso di proroga/sospensione.</>}
                 </p>
+                {data.contract_type === 'works' && (
+                  <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, background: 'var(--color-bg-muted)', border: '1px solid var(--color-border-light)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={data.allegato_i3_enabled === true}
+                          onChange={e => setDataField('allegato_i3_enabled', e.target.checked)}
+                        />
+                        Deroga Base 100 per scadenza termine massimo ex Allegato I.3 (Art. 4 c. 2)
+                      </label>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                        <span style={{ fontWeight: 600, color: 'var(--color-text-muted)' }}>Cadenza monitoraggio (Art. 3 c. 1):</span>
+                        <select
+                          value={data.monitoring_cadence ?? 'at_sal'}
+                          onChange={e => setDataField('monitoring_cadence', e.target.value as 'at_sal' | 'monthly' | 'quarterly')}
+                          style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', fontSize: 12 }}
+                        >
+                          <option value="at_sal">Ad ogni SAL / emissione</option>
+                          <option value="monthly">Mensile</option>
+                          <option value="quarterly">Trimestrale</option>
+                        </select>
+                      </div>
+                    </div>
+                    {data.allegato_i3_enabled && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>Mese scadenza termine massimo Allegato I.3 (Base 100 effettiva):</span>
+                        <MonthYearPicker
+                          value={data.allegato_i3_max_term_month ?? ''}
+                          onChange={v => setDataField('allegato_i3_max_term_month', v)}
+                          id="allegato-i3-month"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
                 {data.base_period && (
                   <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.4 }}>
                     Selezionato: <strong style={{ color: 'var(--color-text-primary)', fontFamily: 'ui-monospace, monospace' }}>{data.base_period.slice(0, 7)}</strong>
@@ -4260,8 +4526,12 @@ export default function CaseWizardV2() {
                     const invalidRange = Boolean(
                       data.sal1_period_start && data.sal1_period_end && data.sal1_period_start > data.sal1_period_end,
                     )
+                    const effAwardBase =
+                      data.allegato_i3_enabled && data.allegato_i3_max_term_month
+                        ? data.allegato_i3_max_term_month
+                        : data.base_period
                     const beforeAward = Boolean(
-                      data.base_period && data.sal1_period_start && data.sal1_period_start < data.base_period,
+                      effAwardBase && data.sal1_period_start && data.sal1_period_start < effAwardBase,
                     )
                     const overContract = Boolean(
                       (data.sal1_amount ?? 0) > 0 && data.amount > 0 && (data.sal1_amount ?? 0) > data.amount,
@@ -4334,14 +4604,32 @@ export default function CaseWizardV2() {
                           </div>
                         )}
                         {!data.works_pre_tol && data.works_calculation_method === 'tabella_c' && (
-                          <SalTolBreakdownInput
-                            projectTols={(data.tol_selections || []).map(t => ({
-                              code: t.code,
-                              weight_percent: t.weight,
-                            }))}
-                            value={data.sal1_tol_breakdown}
-                            onChange={next => setDataField('sal1_tol_breakdown', next)}
-                          />
+                          <>
+                            <SalTolBreakdownInput
+                              caseId={id}
+                              projectTols={(data.tol_selections || []).map(t => ({
+                                code: t.code,
+                                weight_percent: t.weight,
+                              }))}
+                              value={data.sal1_tol_breakdown}
+                              onChange={next => setDataField('sal1_tol_breakdown', next)}
+                              safetyCostsSal={data.sal1_safety_costs_sal ?? null}
+                              onSafetyCostsSalChange={v => setDataField('sal1_safety_costs_sal', v)}
+                              tenderDiscountPercent={data.tender_discount_percent ?? 0}
+                              declaredSalCpx={data.sal1_amount}
+                              onApplyExpectedSalCpx={amt => setDataField('sal1_amount', amt)}
+                            />
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12 }}>
+                              <label style={{ fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                                Data accertamento DL attivazione clausola (Art. 5 c. 2):
+                              </label>
+                              <DateField
+                                id="sal1-dl-activation-date"
+                                value={data.sal1_dl_activation_date ?? ''}
+                                onChange={v => setDataField('sal1_dl_activation_date', v)}
+                              />
+                            </div>
+                          </>
                         )}
                         {invalidRange && (
                           <div style={{ fontSize: 12, fontWeight: 600, background: 'var(--color-bg-error)', color: 'var(--color-text-error)', border: '1px solid var(--color-border-error)', padding: '8px 10px', borderRadius: 8 }}>

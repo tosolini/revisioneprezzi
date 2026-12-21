@@ -53,6 +53,15 @@ class TolAssignment(Base):
     amount_allocated: Mapped[float | None] = mapped_column(
         Float, comment="Importo allocato a questa TOL (calcolato da peso%)"
     )
+    works_base_amount: Mapped[float | None] = mapped_column(
+        Float, comment="Importo lavorazioni a base di gara netto sicurezza PSC"
+    )
+    safety_amount_psc: Mapped[float | None] = mapped_column(
+        Float, comment="Quota costi della sicurezza PSC attribuita alla TOL"
+    )
+    safety_incidence_percent: Mapped[float | None] = mapped_column(
+        Float, comment="Incidenza % sicurezza sulle lavorazioni TOL"
+    )
     notes: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

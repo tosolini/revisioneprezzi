@@ -122,6 +122,23 @@ def _extract_tol_tuples(raw_selections: list[Any]) -> list[tuple[str, float]]:
     return out
 
 
+def _extract_tol_dicts(raw_selections: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in raw_selections or []:
+        if hasattr(item, "model_dump"):
+            item = item.model_dump()
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "").strip()
+        if code:
+            entry: dict[str, Any] = {"code": code, "weight": round(float(item.get("weight") or 0.0), 4)}
+            for k in ("works_base_amount", "safety_amount_psc", "safety_incidence_percent"):
+                if item.get(k) is not None:
+                    entry[k] = float(item[k])
+            out.append(entry)
+    return out
+
+
 def validate_variant_tol_selections(
     db: Session,
     raw_selections: list[Any],
@@ -130,22 +147,30 @@ def validate_variant_tol_selections(
     works_calculation_method: str,
 ) -> list[dict[str, Any]]:
     """Valida composizione TOL e pesi secondo Art. 7, c. 1, lett. a) e lett. b)."""
-    tuples = _extract_tol_tuples(raw_selections)
-    if not tuples:
+    extracted = _extract_tol_dicts(raw_selections)
+    if not extracted:
         raise ValueError("Selezionare almeno una TOL per la variante.")
 
     seen: set[str] = set()
     normalized: list[dict[str, Any]] = []
     total_wt = 0.0
-    for code, wt in tuples:
+    for item in extracted:
+        code = item["code"]
+        wt = float(item["weight"])
         if code in seen:
             raise ValueError(f"Codice TOL duplicato nella variante: {code}")
         seen.add(code)
         if wt < 0 or wt > 100.0:
             raise ValueError(f"Il peso percentuale di {code} deve essere tra 0 e 100.")
+        if works_calculation_method == "tabella_c" and wt <= 0.0:
+            raise ValueError(
+                f"Art. 4, c. 3, lett. b) e Tabella C p. 2: con metodologia Tabella C la TOL {code} "
+                "non può avere peso 0% né essere espunta."
+            )
         w_round = round(wt, 4)
         total_wt += w_round
-        normalized.append({"code": code, "weight": w_round})
+        item["weight"] = w_round
+        normalized.append(item)
 
     existing_codes = {
         row[0] for row in db.query(TolMaster.code).filter(TolMaster.code.in_(list(seen))).all()
@@ -185,6 +210,12 @@ def validate_variant_tol_selections(
                 "di almeno una nuova TOL rispetto alla configurazione precedente; in assenza di "
                 "nuove lavorazioni utilizzare una variante quantitativa."
             )
+        if removed and works_calculation_method == "tabella_c":
+            raise ValueError(
+                "Art. 7, c. 1, lett. b) e Tabella C p. 2: in metodologia Tabella C la variante "
+                "qualitativa integra nuove TOL ma non può rimuovere TOL già presenti nel progetto "
+                f"(mancano: {', '.join(removed)})."
+            )
         if prev_set and not (new_set & prev_set):
             raise ValueError(
                 "La variante qualitativa deve integrare le nuove TOL mantenendo le "
@@ -221,6 +252,10 @@ def serialize_variant(
         "approval_date": variant.approval_date.isoformat(),
         "approval_reference": variant.approval_reference,
         "new_contract_amount": variant.new_contract_amount,
+        "new_base_works_amount": variant.new_base_works_amount,
+        "new_safety_costs_psc": variant.new_safety_costs_psc,
+        "new_tender_discount_percent": variant.new_tender_discount_percent,
+        "psc_allocation_method": variant.psc_allocation_method,
         "tol_selections": variant.tol_selections_json or [],
         "tols_enriched": tols_enriched,
         "added_tol_codes": added_codes,
@@ -349,6 +384,10 @@ def create_variant(
     label: str | None = None,
     approval_reference: str | None = None,
     new_contract_amount: float | None = None,
+    new_base_works_amount: float | None = None,
+    new_safety_costs_psc: float | None = None,
+    new_tender_discount_percent: float | None = None,
+    psc_allocation_method: str | None = None,
     notes: str | None = None,
 ) -> dict[str, Any]:
     ctx = _check_works_tol_case(works_ctx)
@@ -396,6 +435,18 @@ def create_variant(
         approval_date=approval_date,
         approval_reference=(approval_reference or "").strip() or None,
         new_contract_amount=float(new_contract_amount) if new_contract_amount is not None else None,
+        new_base_works_amount=(
+            float(new_base_works_amount) if new_base_works_amount is not None else None
+        ),
+        new_safety_costs_psc=(
+            float(new_safety_costs_psc) if new_safety_costs_psc is not None else None
+        ),
+        new_tender_discount_percent=(
+            float(new_tender_discount_percent)
+            if new_tender_discount_percent is not None
+            else None
+        ),
+        psc_allocation_method=psc_allocation_method,
         tol_selections_json=normalized_tols,
         notes=notes.strip() if isinstance(notes, str) and notes.strip() else None,
     )
@@ -422,6 +473,10 @@ def update_variant(
     approval_reference: str | None = None,
     new_contract_amount: float | None = None,
     clear_new_contract_amount: bool = False,
+    new_base_works_amount: float | None = None,
+    new_safety_costs_psc: float | None = None,
+    new_tender_discount_percent: float | None = None,
+    psc_allocation_method: str | None = None,
     tol_selections: list[Any] | None = None,
     notes: str | None = None,
 ) -> dict[str, Any]:
@@ -480,6 +535,14 @@ def update_variant(
         variant.new_contract_amount = None
     elif new_contract_amount is not None:
         variant.new_contract_amount = float(new_contract_amount)
+    if new_base_works_amount is not None:
+        variant.new_base_works_amount = float(new_base_works_amount)
+    if new_safety_costs_psc is not None:
+        variant.new_safety_costs_psc = float(new_safety_costs_psc)
+    if new_tender_discount_percent is not None:
+        variant.new_tender_discount_percent = float(new_tender_discount_percent)
+    if psc_allocation_method is not None:
+        variant.psc_allocation_method = psc_allocation_method
     variant.tol_selections_json = normalized_tols
     if notes is not None:
         variant.notes = notes.strip() or None
@@ -507,6 +570,11 @@ def delete_variant(
         )
 
     case_id = variant.case_id
+    from app.models.works_cme import WorksCmeItem
+
+    db.query(WorksCmeItem).filter(WorksCmeItem.variant_id == variant.id).delete(
+        synchronize_session=False
+    )
     db.query(WorksSal).filter(WorksSal.variant_id == variant.id).update(
         {WorksSal.variant_id: None, WorksSal.variant_override: False},
         synchronize_session=False,

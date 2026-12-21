@@ -58,4 +58,32 @@ PATTERNS: dict[str, list[re.Pattern]] = {
     "operatore_economico": [
         re.compile(r"(?:Aggiudicatario|Operatore economico|Impresa|Ditta|Aggiudicazione)\s*(?:a favore di)?\s*:?\s*(.+?)(?:\n|$)", re.IGNORECASE),
     ],
+    "importo_lavori_base_gara": [
+        re.compile(
+            r"(?:Importo\s*(?:dei\s*)?lavori\s*(?:a\s*base\s*(?:di\s*gara|d['’]asta))?(?:\s*soggett[oi]\s*a\s*ribasso)?)\s*:?\s*(?:€|EUR|euro)?\s*([\d.,]+)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?:Lavori\s*a\s*(?:base\s*gara|misura|corpo)\s*(?:soggetti\s*a\s*ribasso)?)\s*:?\s*(?:€|EUR|euro)?\s*([\d.,]+)",
+            re.IGNORECASE,
+        ),
+    ],
+    "oneri_sicurezza": [
+        re.compile(
+            r"(?:Oneri|Costi)\s*(?:per\s*la\s*|della\s*)?sicurezza\s*(?:\(?\s*PSC\s*\)?)?(?:\s*non\s*soggett[oi]\s*a\s*ribasso)?\s*:?\s*(?:€|EUR|euro)?\s*([\d.,]+)",
+            re.IGNORECASE,
+        ),
+    ],
+    "ribasso_percent": [
+        re.compile(
+            r"(?:Ribasso\s*(?:d['’]asta|offerto|contrattuale|unico\s*percentuale)?(?:\s*del)?)\s*:?\s*([\d.,]+)\s*%",
+            re.IGNORECASE,
+        ),
+    ],
+    "determina_a_contrarre": [
+        re.compile(
+            r"(Determina(?:zione)?\s*(?:a\s*contrarre|dirigenziale)?\s*n\.?\s*[A-Za-z0-9/_-]+(?:\s+del\s+[\d./-]+)?)",
+            re.IGNORECASE,
+        ),
+    ],
 }

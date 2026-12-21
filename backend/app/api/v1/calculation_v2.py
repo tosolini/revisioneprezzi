@@ -324,6 +324,8 @@ def calculate(request: CalculationRequest, db: Session = Depends(get_db)) -> dic
 
         return result
 
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -367,6 +369,8 @@ def calculate_multi_component(
 
         return result
 
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

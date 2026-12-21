@@ -68,6 +68,12 @@ class CaseFile(Base):
         cascade="all, delete-orphan",
         order_by="WorksVariant.sequence_no",
     )
+    works_cme_items = relationship(
+        "WorksCmeItem",
+        back_populates="case_file",
+        cascade="all, delete-orphan",
+        order_by="WorksCmeItem.line_no",
+    )
 
     @property
     def has_revision_plan(self) -> bool:

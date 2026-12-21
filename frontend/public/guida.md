@@ -1,6 +1,8 @@
 Il processo per effettuare i calcoli necessita di una serie di dati pre-impostati. Molti di questi sono statici, o abbastanza statici come il Catalogo CPV, Catalogo ATECO, Tabelle TOL. Al contrario gli Indici ISTAT necessitano continuamente di aggiornamenti per far funzionare correttamente il programma.
 
-Prima di procedere alla creazione di una pratica è bene verificare che gli Indici ISTAT in vostro possesso 1) esistano nel database, e 2) abbiano una “Query SDMX” attiva. 
+Prima di procedere alla creazione di una pratica è bene verificare che gli Indici ISTAT in vostro possesso 
+1) esistano nel database, e 
+2) abbiano una “Query SDMX” attiva. 
 
 Le query sono delle voci di richiamo all’interno di ISTAT che permettono di prelevare i dati grezzi per uno specifico indice, generalmente collegato ad un codice ATECO o ECOICOP.
 
@@ -20,9 +22,9 @@ Dall’immagine qui sotto, possiamo vedere la Query per esteso, e poco sotto la 
 
 ## Cosa succede se non è presente la Query?
 
-Dobbiamo reperirla andando a filtrare opportunamente la base dati di Istat. In alto, come anticipato, ci sono cinque sezioni, che corrispondono alle **TOL** (`145_362_DCSC_INDICITOL_1`) e agli indici delle **tabelle D2 e D3**. Dentro ognuna di esse è presente il pulsante **“Apri EsploraDati”**, il quale ci aprirà una nuova finestra del browser portandoci dentro il database di Istat nella macro-sezione di riferimento corretta.
+Dobbiamo reperirla andando a filtrare opportunamente la base dati di Istat. In alto, come anticipato, ci sono cinque sezioni, che corrispondono alle **TOL** e agli indici delle **tabelle D2 e D3**. Dentro ognuna di esse è presente il pulsante **“Apri EsploraDati”**, il quale ci aprirà una nuova finestra del browser portandoci dentro il database di Istat nella macro-sezione di riferimento corretta.
 
-Utilizziamo il tasto **“Selezioni”** (icona a forma di imbuto) in alto a sinistra, si apre una procedura a passi che può variare a seconda della sezione di riferimento. In linea di massima consiglio di compilarle tutte. Con maggiore attenzione  all’indice ATECO o codice ECOICOP che ci permetterà di ottenere l’indice preciso. Una volta applicati i filtri vedremo a video la tabella con i dati grezzi degli indici, sopra in alto a destra sono presenti tre tasti, il primo con il simbolo “< >” è la Query SDMX.  Copiamo il codice della sezione "Query del dato" generalmente quella più in basso. Si veda l'immagine seguente:
+Utilizziamo il tasto **“Selezioni”** (icona a forma di imbuto) in alto a sinistra, si apre una procedura a passi che può variare a seconda del tipo di riferimento. In linea di massima consiglio di compilarle tutte. Con maggiore attenzione  all’indice ATECO o codice ECOICOP che ci permetterà di ottenere l’indice preciso. Una volta applicati i filtri vedremo a video la tabella con i dati grezzi degli indici, sopra in alto a destra sono presenti tre tasti, il primo con il simbolo “< >” è la Query SDMX.  Copiamo il codice della sezione "Query del dato" generalmente quella più in basso. Si veda l'immagine seguente:
 
 ![](screenshots/sdmx-3.png)
 
@@ -79,7 +81,7 @@ Alla fine, nell’ultimo passaggio conclusivo, viene chiusa la pratica con l’e
 
 ![](screenshots/calcolo.jpeg)
 
-Sul fondo della schermata sarà possibile stampare o creare un PDF. La scheda una volta chiusa **non è modificabile**, ma rimane consultabile nella sua forma del riepilogo conclusivo, sempre con la possibilità di poter stampare.
+Sul fondo della schermata sarà possibile stampare, scaricare il PDF oppure cliccare **«Modifica Pratica»** per tornare allo step 1 del wizard con i dati già precompilati, modificarli e ripetere il calcolo. La pratica resta **Completata** se non vengono apportate modifiche ai dati; se un campo viene modificato torna automaticamente in **Bozza** e viene risalvata come chiusa al termine del quinto passaggio.
 
 Nella dashboard sarà inoltre possibile eliminare la pratica se lo riteniamo necessario.
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from app.models.revision_plan import RevisionPlan
 from app.models.revision_result import RevisionResult
 from app.models.tol import TolAssignment
 from app.models.wizard_answer import WizardAnswer
+from app.models.works_cme import WorksCmeItem
 from app.models.works_sal import WorksSal, WorksSalStatus
 from app.models.works_variant import WorksVariant
 from app.services.revision_calculation_v2 import (
@@ -24,6 +25,7 @@ from app.services.revision_calculation_v2 import (
     calculate_works_sal_tabella_c_revision,
 )
 from app.services.revision_plan_service import _latest_saved_queries
+from app.services.works_cme_service import normalize_tol_code
 from app.services.works_variant_service import (
     list_variants_serialized,
     load_variants,
@@ -35,6 +37,10 @@ from app.services.works_variant_service import (
 
 def _month_start(d: date) -> date:
     return date(d.year, d.month, 1)
+
+
+def _r2(val: float) -> float:
+    return round(float(val or 0.0), 2)
 
 
 def _months_between(start: date, end: date) -> int:
@@ -108,13 +114,74 @@ def resolve_works_context(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
     tabella_c_motivation = (
         str(raw_mot).strip() if isinstance(raw_mot, str) and raw_mot.strip() else None
     )
+    raw_det = (
+        (contract.determina_reference if contract else None)
+        or state.get("determina_reference")
+    )
+    determina_reference = (
+        str(raw_det).strip() if isinstance(raw_det, str) and raw_det.strip() else None
+    )
 
-    award_base = _parse_iso_month(state.get("base_period")) or _parse_iso_month(
+    original_award_base = _parse_iso_month(state.get("base_period")) or _parse_iso_month(
         state.get("award_date")
     )
-    if award_base is None and contract and contract.stipulation_date:
-        award_base = _month_start(contract.stipulation_date)
-    procedure_start = _parse_exact_date(state.get("procedure_start_date")) or award_base
+    if original_award_base is None and contract and contract.stipulation_date:
+        original_award_base = _month_start(contract.stipulation_date)
+    allegato_i3_enabled = bool(state.get("allegato_i3_enabled")) or (
+        contract is not None and contract.allegato_i3_max_term_month is not None
+    )
+    allegato_i3_month = (
+        _month_start(contract.allegato_i3_max_term_month)
+        if contract and contract.allegato_i3_max_term_month
+        else _parse_iso_month(state.get("allegato_i3_max_term_month"))
+    )
+    if not allegato_i3_enabled:
+        allegato_i3_month = None
+    award_base = allegato_i3_month or original_award_base
+    procedure_start = _parse_exact_date(state.get("procedure_start_date")) or original_award_base
+
+    base_works_amount = (
+        float(contract.base_works_amount)
+        if contract and contract.base_works_amount is not None
+        else (
+            float(state["base_works_amount"])
+            if state.get("base_works_amount") is not None
+            else None
+        )
+    )
+    safety_costs_psc = (
+        float(contract.safety_costs_psc)
+        if contract and contract.safety_costs_psc is not None
+        else (
+            float(state["safety_costs_psc"])
+            if state.get("safety_costs_psc") is not None
+            else None
+        )
+    )
+    tender_discount_percent = (
+        float(contract.tender_discount_percent)
+        if contract and contract.tender_discount_percent is not None
+        else (
+            float(state["tender_discount_percent"])
+            if state.get("tender_discount_percent") is not None
+            else None
+        )
+    )
+    psc_allocation_method = (
+        (contract.psc_allocation_method if contract else None)
+        or state.get("psc_allocation_method")
+        or "proportional"
+    )
+    project_weight_basis = (
+        (contract.project_weight_basis if contract else None)
+        or state.get("project_weight_basis")
+        or "base_tender"
+    )
+    monitoring_cadence = (
+        (contract.monitoring_cadence if contract else None)
+        or state.get("monitoring_cadence")
+        or "at_sal"
+    )
 
     contract_amount: float | None = None
     for candidate in (
@@ -144,8 +211,15 @@ def resolve_works_context(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
             .all()
         )
         raw_tols: list[tuple[str, float]] = []
+        econ_by_tol: dict[str, dict[str, float | None]] = {}
         if assignments:
             raw_tols = [(a.tol_code, float(a.weight_percent)) for a in assignments]
+            for a in assignments:
+                econ_by_tol[a.tol_code] = {
+                    "works_base_amount": a.works_base_amount,
+                    "safety_amount_psc": a.safety_amount_psc,
+                    "safety_incidence_percent": a.safety_incidence_percent,
+                }
         elif isinstance(state.get("tol_selections"), list) and state["tol_selections"]:
             for sel in state["tol_selections"]:
                 if not isinstance(sel, dict):
@@ -153,8 +227,24 @@ def resolve_works_context(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
                 code = str(sel.get("code") or "").strip()
                 if code:
                     raw_tols.append((code, float(sel.get("weight") or 0)))
+                    econ_by_tol[code] = {
+                        "works_base_amount": sel.get("works_base_amount"),
+                        "safety_amount_psc": sel.get("safety_amount_psc"),
+                        "safety_incidence_percent": sel.get("safety_incidence_percent"),
+                    }
 
         project_tols, indices_config, series_ids = resolve_tols_bundle(db, raw_tols)
+        for pt in project_tols:
+            extra = econ_by_tol.get(pt["code"], {})
+            pt["works_base_amount"] = extra.get("works_base_amount")
+            pt["safety_amount_psc"] = extra.get("safety_amount_psc")
+            pt["safety_incidence_percent"] = extra.get("safety_incidence_percent")
+
+    cme_items_count = (
+        db.query(WorksCmeItem.id)
+        .filter(WorksCmeItem.case_id == case_id, WorksCmeItem.variant_id.is_(None))
+        .count()
+    )
 
     if indices_config is None and isinstance(state.get("indices_config"), dict):
         cfg = state["indices_config"]
@@ -193,6 +283,17 @@ def resolve_works_context(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
         "works_pre_tol": works_pre_tol,
         "works_calculation_method": works_calc_method,
         "tabella_c_motivation": tabella_c_motivation,
+        "determina_reference": determina_reference,
+        "base_works_amount": base_works_amount,
+        "safety_costs_psc": safety_costs_psc,
+        "tender_discount_percent": tender_discount_percent,
+        "psc_allocation_method": psc_allocation_method,
+        "project_weight_basis": project_weight_basis,
+        "monitoring_cadence": monitoring_cadence,
+        "allegato_i3_max_term_month": allegato_i3_month,
+        "original_award_base_period": original_award_base,
+        "has_cme_items": cme_items_count > 0,
+        "cme_items_count": cme_items_count,
         "project_tols": project_tols,
         "variants": variants,
         "award_base_period": award_base,
@@ -208,9 +309,73 @@ def resolve_works_context(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
+def _previous_active_sals_stats(
+    db: Session,
+    case_id: uuid.UUID,
+    *,
+    exclude_sal_id: uuid.UUID | None = None,
+    max_sequence_no: int | None = None,
+) -> dict[str, Any]:
+    """Somma importi, sicurezza, lavorazioni TOL e quantità CME dei SAL precedenti non annullati."""
+    q = db.query(WorksSal).filter(
+        WorksSal.case_id == case_id,
+        WorksSal.status != WorksSalStatus.void.value,
+    )
+    if exclude_sal_id is not None:
+        q = q.filter(WorksSal.id != exclude_sal_id)
+    if max_sequence_no is not None:
+        q = q.filter(WorksSal.sequence_no < max_sequence_no)
+    prev_sals = q.order_by(WorksSal.sequence_no.asc()).all()
+
+    sal_amount_sum = 0.0
+    safety_costs_sum = 0.0
+    base_net_by_tol: dict[str, float] = {}
+    qty_by_cme_id: dict[str, float] = {}
+
+    for ps in prev_sals:
+        sal_amount_sum = _round(sal_amount_sum + float(ps.amount or 0.0), 2)
+        safety_costs_sum = _round(safety_costs_sum + float(ps.safety_costs_sal or 0.0), 2)
+        tb = ps.tol_breakdown_json if isinstance(ps.tol_breakdown_json, dict) else {}
+        for it in tb.get("items") or []:
+            if not isinstance(it, dict):
+                continue
+            code = str(it.get("tol_code") or "").strip()
+            amt_net = it.get("amount_base_net")
+            if amt_net is None:
+                amt_net = it.get("amount")
+            if code and amt_net is not None:
+                base_net_by_tol[code] = _round(
+                    base_net_by_tol.get(code, 0.0) + float(amt_net), 2
+                )
+        for ce in tb.get("cme_entries") or []:
+            if not isinstance(ce, dict):
+                continue
+            cid = str(ce.get("cme_item_id") or "").strip()
+            qp = ce.get("quantity_period")
+            if cid and qp is not None:
+                qty_by_cme_id[cid] = round(qty_by_cme_id.get(cid, 0.0) + float(qp), 6)
+
+    return {
+        "prev_sal_amount_sum": sal_amount_sum,
+        "prev_safety_costs_sum": safety_costs_sum,
+        "prev_base_net_by_tol": base_net_by_tol,
+        "prev_qty_by_cme_id": qty_by_cme_id,
+    }
+
+
 def _normalize_tol_breakdown(
     raw_breakdown: Any,
     project_tols: list[dict[str, Any]],
+    *,
+    db: Session | None = None,
+    case_id: uuid.UUID | None = None,
+    variant_id: uuid.UUID | None = None,
+    accounting_mode: str = "incremental",
+    exclude_sal_id: uuid.UUID | None = None,
+    max_sequence_no: int | None = None,
+    tender_discount_percent: float = 0.0,
+    safety_costs_sal: float | None = None,
+    declared_sal_cpx: float | None = None,
 ) -> dict[str, Any] | None:
     """Valida e normalizza la ripartizione TOL del SAL (Tabella C p. 1 lett. d-e)."""
     if raw_breakdown is None:
@@ -222,56 +387,233 @@ def _normalize_tol_breakdown(
     else:
         raise ValueError("Formato ripartizione TOL del SAL non valido.")
 
-    mode = "amounts" if raw.get("mode") == "amounts" else "weights"
-    raw_items = raw.get("items") or []
-    if not isinstance(raw_items, list) or len(raw_items) == 0:
-        raise ValueError("Inserire almeno una TOL rendicontata nella ripartizione del SAL.")
-
+    raw_mode = raw.get("mode")
+    mode = (
+        "cme_items"
+        if raw_mode == "cme_items"
+        else "amounts"
+        if raw_mode == "amounts"
+        else "weights"
+    )
+    eff_acc_mode = (
+        "cumulative"
+        if (raw.get("accounting_mode") == "cumulative" or accounting_mode == "cumulative")
+        else "incremental"
+    )
     allowed_codes = {t["code"] for t in project_tols}
-    seen_codes: set[str] = set()
+
+    prev_stats = (
+        _previous_active_sals_stats(
+            db,
+            case_id,
+            exclude_sal_id=exclude_sal_id,
+            max_sequence_no=max_sequence_no,
+        )
+        if db is not None and case_id is not None
+        else {
+            "prev_sal_amount_sum": 0.0,
+            "prev_safety_costs_sum": 0.0,
+            "prev_base_net_by_tol": {},
+            "prev_qty_by_cme_id": {},
+        }
+    )
+
+    eff_safety = safety_costs_sal
+    if eff_safety is None:
+        if eff_acc_mode == "cumulative" and raw.get("cumulative_safety_costs") is not None:
+            eff_safety = _round(
+                float(raw["cumulative_safety_costs"]) - prev_stats["prev_safety_costs_sum"], 2
+            )
+            if eff_safety < -0.01:
+                raise ValueError(
+                    "I costi della sicurezza cumulati non possono essere inferiori ai SAL precedenti."
+                )
+            eff_safety = max(0.0, eff_safety)
+        elif raw.get("safety_costs_sal") is not None:
+            eff_safety = _round(float(raw["safety_costs_sal"]), 2)
+
+    discount = float(tender_discount_percent or 0.0)
+    resolved_cme_entries: list[dict[str, Any]] = []
     cleaned: list[dict[str, Any]] = []
 
-    for it in raw_items:
-        if hasattr(it, "model_dump"):
-            it = it.model_dump()
-        if not isinstance(it, dict):
-            continue
-        code = str(it.get("tol_code") or "").strip()
-        if not code:
-            raise ValueError("Codice TOL mancante nella ripartizione del SAL.")
-        if code in seen_codes:
-            raise ValueError(f"Codice TOL duplicato nella ripartizione del SAL: {code}")
-        seen_codes.add(code)
-        if allowed_codes and code not in allowed_codes:
-            raise ValueError(
-                f"La TOL {code} non fa parte delle TOL configurate per questo appalto."
-            )
-        amt = it.get("amount")
-        wt = it.get("weight_percent")
-        cleaned.append(
-            {
-                "tol_code": code,
-                "amount": float(amt) if amt is not None else None,
-                "weight_percent": float(wt) if wt is not None else None,
-            }
+    if mode == "cme_items":
+        raw_cme = raw.get("cme_entries") or []
+        if not isinstance(raw_cme, list) or len(raw_cme) == 0:
+            raise ValueError("Selezionare e valorizzare almeno una voce CME rendicontata nel SAL.")
+        if db is None or case_id is None:
+            raise ValueError("Contesto DB mancante per il calcolo CME del SAL.")
+
+        cme_rows = (
+            db.query(WorksCmeItem)
+            .filter(WorksCmeItem.case_id == case_id, WorksCmeItem.variant_id == variant_id)
+            .all()
         )
+        if not cme_rows and variant_id is not None:
+            cme_rows = (
+                db.query(WorksCmeItem)
+                .filter(WorksCmeItem.case_id == case_id, WorksCmeItem.variant_id.is_(None))
+                .all()
+            )
+        cme_by_id = {str(r.id): r for r in cme_rows}
+        if not cme_by_id:
+            raise ValueError(
+                "Nessuna voce del Computo Metrico Estimativo presente sulla pratica."
+            )
 
-    if not cleaned:
-        raise ValueError("Inserire almeno una TOL rendicontata nella ripartizione del SAL.")
+        tol_totals: dict[str, float] = {t["code"]: 0.0 for t in project_tols}
+        seen_cme: set[str] = set()
+        for entry in raw_cme:
+            if hasattr(entry, "model_dump"):
+                entry = entry.model_dump()
+            if not isinstance(entry, dict):
+                continue
+            cid = str(entry.get("cme_item_id") or "").strip()
+            if not cid or cid in seen_cme:
+                continue
+            seen_cme.add(cid)
+            cme_row = cme_by_id.get(cid)
+            if cme_row is None:
+                raise ValueError(f"Voce CME non trovata nella configurazione corrente: {cid}")
+            tol_c = normalize_tol_code(cme_row.tol_code)
+            if allowed_codes and tol_c not in allowed_codes:
+                raise ValueError(
+                    f"La voce CME '{cme_row.item_code}' appartiene alla TOL {tol_c}, "
+                    "non presente tra le TOL del progetto."
+                )
 
-    if mode == "amounts":
+            prev_qty = float(prev_stats["prev_qty_by_cme_id"].get(cid, 0.0))
+            if eff_acc_mode == "cumulative":
+                raw_q_cum = entry.get("quantity_cumulative")
+                if raw_q_cum is None:
+                    q_period = float(entry.get("quantity_period") or 0.0)
+                    q_cum = round(prev_qty + q_period, 6)
+                else:
+                    q_cum = float(raw_q_cum)
+                    q_period = round(q_cum - prev_qty, 6)
+                    if q_period < -1e-4:
+                        raise ValueError(
+                            f"Voce '{cme_row.item_code}': la quantità cumulata ({q_cum}) "
+                            f"è inferiore a quella già contabilizzata nei SAL precedenti ({prev_qty})."
+                        )
+                    q_period = max(0.0, q_period)
+            else:
+                q_period = float(entry.get("quantity_period") or 0.0)
+                if q_period < 0:
+                    raise ValueError(f"Quantità negativa per la voce CME '{cme_row.item_code}'.")
+                q_cum = round(prev_qty + q_period, 6)
+
+            pu = float(cme_row.unit_price_base or 0.0)
+            amt_period = _r2(q_period * pu)
+            if amt_period <= 0 and q_period == 0 and entry.get("amount_base_period") is not None:
+                amt_period = _r2(float(entry.get("amount_base_period") or 0.0))
+
+            tol_totals[tol_c] = _r2(tol_totals.get(tol_c, 0.0) + amt_period)
+            resolved_cme_entries.append(
+                {
+                    "cme_item_id": cid,
+                    "item_code": cme_row.item_code,
+                    "description": cme_row.description,
+                    "unit": cme_row.unit,
+                    "tol_code": tol_c,
+                    "unit_price_base": pu,
+                    "quantity_period": round(q_period, 4),
+                    "quantity_cumulative": round(q_cum, 4),
+                    "amount_base_period": amt_period,
+                }
+            )
+
+        total_base_net = _r2(sum(tol_totals.values()))
+        if total_base_net <= 0:
+            raise ValueError(
+                "Inserire almeno una quantità > 0 sulle voci CME rendicontate nel SAL."
+            )
+        for code in [t["code"] for t in project_tols] + [
+            c for c in tol_totals if c not in allowed_codes
+        ]:
+            amt = _r2(tol_totals.get(code, 0.0))
+            cleaned.append(
+                {
+                    "tol_code": code,
+                    "amount": amt,
+                    "amount_base_net": amt,
+                    "cumulative_amount": _r2(
+                        prev_stats["prev_base_net_by_tol"].get(code, 0.0) + amt
+                    ),
+                    "weight_percent": 0.0,
+                }
+            )
+    else:
+        raw_items = raw.get("items") or []
+        if not isinstance(raw_items, list) or len(raw_items) == 0:
+            raise ValueError("Inserire almeno una TOL rendicontata nella ripartizione del SAL.")
+
+        seen_codes: set[str] = set()
+        for it in raw_items:
+            if hasattr(it, "model_dump"):
+                it = it.model_dump()
+            if not isinstance(it, dict):
+                continue
+            code = str(it.get("tol_code") or "").strip()
+            if not code:
+                raise ValueError("Codice TOL mancante nella ripartizione del SAL.")
+            if code in seen_codes:
+                raise ValueError(f"Codice TOL duplicato nella ripartizione del SAL: {code}")
+            seen_codes.add(code)
+            if allowed_codes and code not in allowed_codes:
+                raise ValueError(
+                    f"La TOL {code} non fa parte delle TOL configurate per questo appalto."
+                )
+            amt_raw = (
+                it.get("amount_base_net")
+                if it.get("amount_base_net") is not None
+                else it.get("amount")
+            )
+            cum_raw = it.get("cumulative_amount")
+            wt = it.get("weight_percent")
+            cleaned.append(
+                {
+                    "tol_code": code,
+                    "amount": float(amt_raw) if amt_raw is not None else None,
+                    "amount_base_net": float(amt_raw) if amt_raw is not None else None,
+                    "cumulative_amount": float(cum_raw) if cum_raw is not None else None,
+                    "weight_percent": float(wt) if wt is not None else None,
+                }
+            )
+
+        if not cleaned:
+            raise ValueError("Inserire almeno una TOL rendicontata nella ripartizione del SAL.")
+
+    if mode in ("cme_items", "amounts"):
         total_amt = 0.0
         for item in cleaned:
-            val = float(item["amount"] or 0.0)
-            if val < 0:
-                raise ValueError("Gli importi per TOL non possono essere negativi.")
-            item["amount"] = _round(val, 2)
-            total_amt += item["amount"]
+            code = item["tol_code"]
+            prev_tol = float(prev_stats["prev_base_net_by_tol"].get(code, 0.0))
+            if mode == "amounts":
+                if eff_acc_mode == "cumulative" and item.get("cumulative_amount") is not None:
+                    cum_val = _r2(float(item["cumulative_amount"]))
+                    val = _r2(cum_val - prev_tol)
+                    if val < -0.01:
+                        raise ValueError(
+                            f"TOL {code}: importo cumulato ({cum_val:.2f} €) inferiore "
+                            f"ai SAL precedenti ({prev_tol:.2f} €)."
+                        )
+                    val = max(0.0, val)
+                else:
+                    val = _r2(float(item["amount_base_net"] or 0.0))
+                    cum_val = _r2(prev_tol + val)
+                if val < 0:
+                    raise ValueError("Gli importi per TOL non possono essere negativi.")
+                item["amount"] = val
+                item["amount_base_net"] = val
+                item["cumulative_amount"] = cum_val
+            else:
+                val = _r2(float(item["amount_base_net"] or 0.0))
+            total_amt = _r2(total_amt + val)
+
         if total_amt <= 0:
             raise ValueError(
                 "Inserire almeno un importo > 0 per le lavorazioni TOL rendicontate nel SAL."
             )
-        # Calcola pesi % e chiude residuo arrotondamento sulla voce di importo maggiore
         max_idx = max(range(len(cleaned)), key=lambda i: cleaned[i]["amount"] or 0.0)
         for item in cleaned:
             item["weight_percent"] = _round((item["amount"] / total_amt) * 100.0, 4)
@@ -279,9 +621,36 @@ def _normalize_tol_breakdown(
         cleaned[max_idx]["weight_percent"] = _round(
             float(cleaned[max_idx]["weight_percent"]) + residual, 4
         )
+
+        works_contract_net = _round(total_amt * (1.0 - discount / 100.0), 2)
+        safety_val = _round(float(eff_safety or 0.0), 2)
+        expected_sal_cpx = _round(works_contract_net + safety_val, 2)
+        reconciliation = {
+            "total_base_net": total_amt,
+            "discount_percent": discount,
+            "works_contract_net": works_contract_net,
+            "safety_costs_sal": safety_val,
+            "expected_sal_cpx": expected_sal_cpx,
+            "declared_sal_cpx": _round(float(declared_sal_cpx), 2)
+            if declared_sal_cpx is not None
+            else None,
+            "delta": _round(float(declared_sal_cpx) - expected_sal_cpx, 2)
+            if declared_sal_cpx is not None
+            else None,
+        }
         return {
-            "mode": "amounts",
-            "total_net_amount": _round(total_amt, 2),
+            "mode": mode,
+            "accounting_mode": eff_acc_mode,
+            "is_manual_estimate": False,
+            "total_net_amount": total_amt,
+            "safety_costs_sal": eff_safety,
+            "cumulative_safety_costs": (
+                _round(prev_stats["prev_safety_costs_sum"] + safety_val, 2)
+                if eff_safety is not None
+                else None
+            ),
+            "reconciliation": reconciliation,
+            "cme_entries": resolved_cme_entries,
             "items": cleaned,
         }
 
@@ -302,7 +671,16 @@ def _normalize_tol_breakdown(
             "I pesi percentuali delle TOL rendicontate nel SAL devono sommarsi a 100% "
             f"(attuale: {_round(total_wt, 2)}%)."
         )
-    return {"mode": "weights", "total_net_amount": None, "items": cleaned}
+    return {
+        "mode": "weights",
+        "accounting_mode": eff_acc_mode,
+        "is_manual_estimate": True,
+        "total_net_amount": None,
+        "safety_costs_sal": eff_safety,
+        "reconciliation": None,
+        "cme_entries": [],
+        "items": cleaned,
+    }
 
 
 def _variant_metadata_dict(variant: WorksVariant | None) -> dict[str, Any] | None:
@@ -316,6 +694,10 @@ def _variant_metadata_dict(variant: WorksVariant | None) -> dict[str, Any] | Non
         "approval_date": variant.approval_date.isoformat(),
         "approval_reference": variant.approval_reference,
         "new_contract_amount": variant.new_contract_amount,
+        "new_base_works_amount": variant.new_base_works_amount,
+        "new_safety_costs_psc": variant.new_safety_costs_psc,
+        "new_tender_discount_percent": variant.new_tender_discount_percent,
+        "psc_allocation_method": variant.psc_allocation_method,
     }
 
 
@@ -339,12 +721,23 @@ def _resolve_variant_config(
     if eff_var is None:
         return None, None, ctx["project_tols"], ctx["indices_config"]
 
-    raw_tols = [
-        (str(it["code"]), float(it.get("weight") or 0.0))
-        for it in (eff_var.tol_selections_json or [])
-        if isinstance(it, dict) and it.get("code")
-    ]
+    raw_tols: list[tuple[str, float]] = []
+    econ_by_tol: dict[str, dict[str, Any]] = {}
+    for it in eff_var.tol_selections_json or []:
+        if isinstance(it, dict) and it.get("code"):
+            c = str(it["code"]).strip()
+            raw_tols.append((c, float(it.get("weight") or 0.0)))
+            econ_by_tol[c] = {
+                "works_base_amount": it.get("works_base_amount"),
+                "safety_amount_psc": it.get("safety_amount_psc"),
+                "safety_incidence_percent": it.get("safety_incidence_percent"),
+            }
     eff_tols, eff_cfg, _ = resolve_tols_bundle(db, raw_tols)
+    for pt in eff_tols:
+        extra = econ_by_tol.get(pt["code"], {})
+        pt["works_base_amount"] = extra.get("works_base_amount")
+        pt["safety_amount_psc"] = extra.get("safety_amount_psc")
+        pt["safety_incidence_percent"] = extra.get("safety_incidence_percent")
     return eff_var, _variant_metadata_dict(eff_var), eff_tols, eff_cfg
 
 
@@ -381,7 +774,7 @@ def _build_sal_snapshot(
     eff_indices_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "sal": {
             "id": str(sal.id),
             "sequence_no": sal.sequence_no,
@@ -390,6 +783,12 @@ def _build_sal_snapshot(
             "period_start": sal.period_start.isoformat(),
             "period_end": sal.period_end.isoformat(),
             "amount": sal.amount,
+            "works_net_base_amount": sal.works_net_base_amount,
+            "safety_costs_sal": sal.safety_costs_sal,
+            "accounting_mode": sal.accounting_mode or "incremental",
+            "dl_activation_date": (
+                sal.dl_activation_date.isoformat() if sal.dl_activation_date else None
+            ),
             "sal_type": sal.sal_type,
             "tol_breakdown": sal.tol_breakdown_json,
             "variant_id": str(sal.variant_id) if sal.variant_id else None,
@@ -400,13 +799,30 @@ def _build_sal_snapshot(
             "works_pre_tol": ctx["works_pre_tol"],
             "works_calculation_method": ctx["works_calculation_method"],
             "tabella_c_motivation": ctx["tabella_c_motivation"],
+            "determina_reference": ctx.get("determina_reference"),
+            "base_works_amount": ctx.get("base_works_amount"),
+            "safety_costs_psc": ctx.get("safety_costs_psc"),
+            "tender_discount_percent": ctx.get("tender_discount_percent"),
+            "psc_allocation_method": ctx.get("psc_allocation_method"),
+            "project_weight_basis": ctx.get("project_weight_basis"),
+            "monitoring_cadence": ctx.get("monitoring_cadence"),
+            "allegato_i3_max_term_month": (
+                ctx["allegato_i3_max_term_month"].isoformat()
+                if ctx.get("allegato_i3_max_term_month")
+                else None
+            ),
+            "original_award_base_period": (
+                ctx["original_award_base_period"].isoformat()
+                if ctx.get("original_award_base_period")
+                else None
+            ),
             "contract_amount": ctx["contract_amount"],
             "effective_contract_amount": ctx.get("effective_contract_amount"),
             "indices_config": eff_indices_config or ctx["indices_config"],
             "variant": variant_info,
         },
         "result": result,
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
     }
 
 
@@ -495,6 +911,12 @@ def serialize_sal(
         "period_end": sal.period_end.isoformat(),
         "months_count": _months_between(sal.period_start, sal.period_end),
         "amount": sal.amount,
+        "works_net_base_amount": sal.works_net_base_amount,
+        "safety_costs_sal": sal.safety_costs_sal,
+        "accounting_mode": sal.accounting_mode or "incremental",
+        "dl_activation_date": (
+            sal.dl_activation_date.isoformat() if sal.dl_activation_date else None
+        ),
         "sal_type": sal.sal_type,
         "calculation_method": calc_method,
         "tol_breakdown": sal.tol_breakdown_json,
@@ -605,7 +1027,26 @@ def list_sals_with_summary(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
         "case_id": str(case_id),
         "contract_amount": contract_amount,
         "effective_contract_amount": effective_contract_amount,
+        "base_works_amount": ctx.get("base_works_amount"),
+        "safety_costs_psc": ctx.get("safety_costs_psc"),
+        "tender_discount_percent": ctx.get("tender_discount_percent"),
+        "psc_allocation_method": ctx.get("psc_allocation_method"),
+        "project_weight_basis": ctx.get("project_weight_basis"),
+        "determina_reference": ctx.get("determina_reference"),
+        "allegato_i3_max_term_month": (
+            ctx["allegato_i3_max_term_month"].isoformat()
+            if ctx.get("allegato_i3_max_term_month")
+            else None
+        ),
+        "monitoring_cadence": ctx.get("monitoring_cadence"),
+        "has_cme_items": bool(ctx.get("has_cme_items")),
+        "cme_items_count": int(ctx.get("cme_items_count") or 0),
         "award_base_period": (
+            ctx["original_award_base_period"].isoformat()
+            if ctx.get("original_award_base_period")
+            else (ctx["award_base_period"].isoformat() if ctx["award_base_period"] else None)
+        ),
+        "effective_award_base_period": (
             ctx["award_base_period"].isoformat() if ctx["award_base_period"] else None
         ),
         "works_pre_tol": ctx["works_pre_tol"],
@@ -647,7 +1088,7 @@ def create_sal(
     case_id: uuid.UUID,
     period_start: date,
     period_end: date,
-    amount: float,
+    amount: float | None = None,
     label: str | None = None,
     base_period: date | None = None,
     tol_breakdown: Any = None,
@@ -656,6 +1097,11 @@ def create_sal(
     is_final: bool = False,
     notes: str | None = None,
     auto_calculate: bool = True,
+    *,
+    cumulative_amount: float | None = None,
+    safety_costs_sal: float | None = None,
+    accounting_mode: str = "incremental",
+    dl_activation_date: date | None = None,
 ) -> dict[str, Any]:
     ctx = resolve_works_context(db, case_id)
     if ctx["contract_type"] and ctx["contract_type"] != "works":
@@ -676,8 +1122,6 @@ def create_sal(
         )
     if p_end < p_start:
         raise ValueError("La fine del periodo SAL deve essere >= all'inizio.")
-    if amount <= 0:
-        raise ValueError("L'importo della SAL deve essere maggiore di zero.")
 
     if variant_id is not None:
         if ctx["works_pre_tol"]:
@@ -694,16 +1138,58 @@ def create_sal(
         variant_id=variant_id,
         variant_override=variant_override,
     )
+    eff_discount = float(
+        eff_var.new_tender_discount_percent
+        if eff_var and eff_var.new_tender_discount_percent is not None
+        else (ctx.get("tender_discount_percent") or 0.0)
+    )
+    eff_acc_mode = "cumulative" if accounting_mode == "cumulative" else "incremental"
+
+    prev_stats = _previous_active_sals_stats(db, case_id)
+    eff_amount: float | None = None
+    if eff_acc_mode == "cumulative" and cumulative_amount is not None:
+        eff_amount = _r2(float(cumulative_amount) - prev_stats["prev_sal_amount_sum"])
+        if eff_amount <= 0:
+            raise ValueError(
+                "L'importo cumulato del SAL (SAL_cp,x) deve superare i SAL precedenti "
+                f"({prev_stats['prev_sal_amount_sum']:.2f} €)."
+            )
+    elif amount is not None:
+        eff_amount = float(amount)
 
     normalized_tb: dict[str, Any] | None = None
     if ctx["works_calculation_method"] == "tabella_c":
         if tol_breakdown is not None:
-            normalized_tb = _normalize_tol_breakdown(tol_breakdown, eff_tols)
+            normalized_tb = _normalize_tol_breakdown(
+                tol_breakdown,
+                eff_tols,
+                db=db,
+                case_id=case_id,
+                variant_id=eff_var.id if eff_var else None,
+                accounting_mode=eff_acc_mode,
+                tender_discount_percent=eff_discount,
+                safety_costs_sal=safety_costs_sal,
+                declared_sal_cpx=eff_amount,
+            )
+            if eff_amount is None and isinstance(normalized_tb.get("reconciliation"), dict):
+                eff_amount = normalized_tb["reconciliation"].get("expected_sal_cpx")
         elif auto_calculate:
             raise ValueError(
                 "In metodologia Tabella C è obbligatorio indicare le TOL rendicontate nel SAL "
                 "(al netto degli oneri di sicurezza)."
             )
+
+    if eff_amount is None or eff_amount <= 0:
+        raise ValueError("L'importo della SAL deve essere maggiore di zero.")
+
+    works_net_base = (
+        normalized_tb.get("total_net_amount") if isinstance(normalized_tb, dict) else None
+    )
+    eff_safety_sal = (
+        normalized_tb.get("safety_costs_sal")
+        if isinstance(normalized_tb, dict) and normalized_tb.get("safety_costs_sal") is not None
+        else safety_costs_sal
+    )
 
     max_seq = (
         db.query(WorksSal.sequence_no)
@@ -722,7 +1208,11 @@ def create_sal(
         base_period=award_base,
         period_start=p_start,
         period_end=p_end,
-        amount=float(amount),
+        amount=float(eff_amount),
+        works_net_base_amount=works_net_base,
+        safety_costs_sal=_r2(eff_safety_sal) if eff_safety_sal is not None else None,
+        accounting_mode=eff_acc_mode,
+        dl_activation_date=dl_activation_date,
         sal_type=sal_type,
         tol_breakdown_json=normalized_tb,
         variant_id=eff_var.id if eff_var else None,
@@ -753,6 +1243,11 @@ def update_sal(
     is_final: bool | None = None,
     notes: str | None = None,
     auto_calculate: bool = True,
+    *,
+    cumulative_amount: float | None = None,
+    safety_costs_sal: float | None = None,
+    accounting_mode: str | None = None,
+    dl_activation_date: date | None = None,
 ) -> dict[str, Any]:
     if sal.status == WorksSalStatus.approved.value:
         raise PermissionError("SAL approvata: riaprirla con motivazione prima di modificarla.")
@@ -771,8 +1266,6 @@ def update_sal(
         )
     if new_end < new_start:
         raise ValueError("La fine del periodo SAL deve essere >= all'inizio.")
-    if amount is not None and amount <= 0:
-        raise ValueError("L'importo della SAL deve essere maggiore di zero.")
 
     if variant_override is False:
         sal.variant_override = False
@@ -795,16 +1288,65 @@ def update_sal(
         eff_auto = resolve_auto_variant(new_start, ctx["variants"])
         sal.variant_id = eff_auto.id if eff_auto else None
 
-    _, _, eff_tols, _ = _resolve_variant_config(
+    eff_var, _, eff_tols, _ = _resolve_variant_config(
         db,
         ctx,
         period_start=new_start,
         variant_id=sal.variant_id,
         variant_override=bool(sal.variant_override),
     )
+    eff_acc_mode = (
+        "cumulative"
+        if (accounting_mode or sal.accounting_mode or "incremental") == "cumulative"
+        else "incremental"
+    )
+    eff_discount = float(
+        eff_var.new_tender_discount_percent
+        if eff_var and eff_var.new_tender_discount_percent is not None
+        else (ctx.get("tender_discount_percent") or 0.0)
+    )
+
+    prev_stats = _previous_active_sals_stats(
+        db, sal.case_id, exclude_sal_id=sal.id, max_sequence_no=sal.sequence_no
+    )
+    eff_amount: float | None = None
+    if eff_acc_mode == "cumulative" and cumulative_amount is not None:
+        eff_amount = _r2(float(cumulative_amount) - prev_stats["prev_sal_amount_sum"])
+        if eff_amount <= 0:
+            raise ValueError(
+                "L'importo cumulato del SAL (SAL_cp,x) deve superare i SAL precedenti "
+                f"({prev_stats['prev_sal_amount_sum']:.2f} €)."
+            )
+    elif amount is not None:
+        if amount <= 0:
+            raise ValueError("L'importo della SAL deve essere maggiore di zero.")
+        eff_amount = float(amount)
+
+    eff_safety = safety_costs_sal if safety_costs_sal is not None else sal.safety_costs_sal
+    declared_cpx = eff_amount if eff_amount is not None else sal.amount
 
     if tol_breakdown is not None and ctx["works_calculation_method"] == "tabella_c":
-        sal.tol_breakdown_json = _normalize_tol_breakdown(tol_breakdown, eff_tols)
+        normalized_tb = _normalize_tol_breakdown(
+            tol_breakdown,
+            eff_tols,
+            db=db,
+            case_id=sal.case_id,
+            variant_id=eff_var.id if eff_var else None,
+            accounting_mode=eff_acc_mode,
+            exclude_sal_id=sal.id,
+            max_sequence_no=sal.sequence_no,
+            tender_discount_percent=eff_discount,
+            safety_costs_sal=safety_costs_sal,
+            declared_sal_cpx=declared_cpx,
+        )
+        sal.tol_breakdown_json = normalized_tb
+        sal.works_net_base_amount = normalized_tb.get("total_net_amount")
+        if normalized_tb.get("safety_costs_sal") is not None:
+            eff_safety = normalized_tb["safety_costs_sal"]
+        if eff_amount is None and isinstance(normalized_tb.get("reconciliation"), dict):
+            derived = normalized_tb["reconciliation"].get("expected_sal_cpx")
+            if derived and derived > 0 and amount is None and cumulative_amount is None:
+                eff_amount = float(derived) if sal.amount <= 0 else sal.amount
 
     if label is not None:
         sal.label = label.strip() or f"SAL #{sal.sequence_no}"
@@ -812,8 +1354,13 @@ def update_sal(
     sal.period_start = new_start
     sal.period_end = new_end
     sal.sal_type = "monthly" if new_start == new_end else "plurimensile"
-    if amount is not None:
-        sal.amount = float(amount)
+    sal.accounting_mode = eff_acc_mode
+    if eff_amount is not None:
+        sal.amount = float(eff_amount)
+    if eff_safety is not None:
+        sal.safety_costs_sal = _r2(eff_safety)
+    if dl_activation_date is not None:
+        sal.dl_activation_date = dl_activation_date
     if is_final is not None:
         sal.is_final = bool(is_final)
     if notes is not None:
@@ -851,15 +1398,41 @@ def calculate_sal(db: Session, sal: WorksSal) -> dict[str, Any]:
 
     award_base = ctx["award_base_period"] or sal.base_period
     sal.base_period = award_base
+    eff_discount = float(
+        eff_var.new_tender_discount_percent
+        if eff_var and eff_var.new_tender_discount_percent is not None
+        else (ctx.get("tender_discount_percent") or 0.0)
+    )
+    eff_psc_method = (
+        eff_var.psc_allocation_method
+        if eff_var and eff_var.psc_allocation_method
+        else ctx.get("psc_allocation_method")
+    )
 
     if ctx["works_calculation_method"] == "tabella_c":
-        normalized_tb = _normalize_tol_breakdown(sal.tol_breakdown_json, eff_tols)
+        normalized_tb = _normalize_tol_breakdown(
+            sal.tol_breakdown_json,
+            eff_tols,
+            db=db,
+            case_id=sal.case_id,
+            variant_id=eff_var.id if eff_var else None,
+            accounting_mode=sal.accounting_mode or "incremental",
+            exclude_sal_id=sal.id,
+            max_sequence_no=sal.sequence_no,
+            tender_discount_percent=eff_discount,
+            safety_costs_sal=sal.safety_costs_sal,
+            declared_sal_cpx=sal.amount,
+        )
         if normalized_tb is None:
             raise ValueError(
                 "In metodologia Tabella C è necessario indicare le TOL rendicontate nel SAL "
                 "(al netto degli oneri di sicurezza)."
             )
         sal.tol_breakdown_json = normalized_tb
+        if normalized_tb.get("total_net_amount") is not None:
+            sal.works_net_base_amount = normalized_tb["total_net_amount"]
+        if normalized_tb.get("safety_costs_sal") is not None:
+            sal.safety_costs_sal = _r2(normalized_tb["safety_costs_sal"])
         series_by_tol = {pt["code"]: pt["series_id"] for pt in eff_tols}
         project_components = [
             {
@@ -895,7 +1468,20 @@ def calculate_sal(db: Session, sal: WorksSal) -> dict[str, Any]:
             strict_mode=True,
             sal_label=sal.label or f"SAL #{sal.sequence_no}",
             tabella_c_motivation=ctx.get("tabella_c_motivation"),
+            determina_reference=ctx.get("determina_reference"),
+            allegato_i3_max_term_month=ctx.get("allegato_i3_max_term_month"),
+            original_award_date=ctx.get("original_award_base_period"),
+            monitoring_cadence=ctx.get("monitoring_cadence"),
+            dl_activation_date=sal.dl_activation_date,
+            economic_reconciliation=normalized_tb.get("reconciliation"),
+            cme_entries_detail=normalized_tb.get("cme_entries") or None,
+            tol_breakdown_mode=normalized_tb.get("mode"),
+            accounting_mode=normalized_tb.get("accounting_mode") or "incremental",
+            psc_allocation_method=eff_psc_method,
+            project_weight_basis=ctx.get("project_weight_basis"),
         )
+        if "error" not in result:
+            result["is_manual_estimate"] = bool(normalized_tb.get("is_manual_estimate"))
     else:
         result = calculate_works_sal_revision(
             db=db,
@@ -953,7 +1539,7 @@ def calculate_sal(db: Session, sal: WorksSal) -> dict[str, Any]:
     sal.result_id = rr.id
     sal.status = WorksSalStatus.calculated.value
     sal.waiting_reason = None
-    sal.calculated_at = datetime.utcnow()
+    sal.calculated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     sal.snapshot_json = _build_sal_snapshot(
         sal,
         result,
@@ -1033,7 +1619,7 @@ def refresh_and_recalculate_sals(db: Session, case_id: uuid.UUID) -> dict[str, A
                 resolved_url, _ = resolve_sdmx_url_dates_both(q.url, end_strategy, start_strategy)
                 content = _indices_api._fetch_sdmx_csv(resolved_url)
                 res_imp = import_sdmx_content(content, db, group_key="", freq_param="")
-                q.last_run_at = datetime.utcnow()
+                q.last_run_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 db.commit()
                 queries_run += 1
                 if isinstance(res_imp, dict):
@@ -1059,7 +1645,7 @@ def approve_sal(db: Session, sal: WorksSal, approved_by: str) -> WorksSal:
     if sal.status != WorksSalStatus.calculated.value:
         raise ValueError("Solo una SAL calcolata può essere approvata.")
     sal.status = WorksSalStatus.approved.value
-    sal.approved_at = datetime.utcnow()
+    sal.approved_at = datetime.now(timezone.utc).replace(tzinfo=None)
     sal.approved_by = approved_by.strip()
     db.commit()
     db.refresh(sal)

@@ -85,7 +85,9 @@ export default function WorksSalChart({
     }> = []
 
     doneSals.forEach((sal, idx) => {
-      const pts = sal.result?.sal_detail?.synthetic_monthly_points
+      const pts =
+        sal.result?.sal_detail?.project_synthetic_monthly_points ??
+        sal.result?.sal_detail?.synthetic_monthly_points
       if (Array.isArray(pts)) {
         for (const p of pts) {
           const ym = String(p?.period || '').slice(0, 7)
@@ -168,6 +170,8 @@ export default function WorksSalChart({
   const labelEvery = timelineMonths.length > 14 ? Math.ceil(timelineMonths.length / 10) : 1
   const hoveredSpan = hoveredSalId ? salSpans.find(s => s.sal.id === hoveredSalId) : null
 
+  const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
+
   return (
     <div
       style={{
@@ -184,7 +188,7 @@ export default function WorksSalChart({
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', fontSize: 11, color: 'var(--color-text-muted)', flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 14, height: 2, background: 'var(--color-primary)', display: 'inline-block' }} />
-            IS mensile (Base 100)
+            {hasTabellaC ? 'IS progetto mensile (Base 100)' : 'IS mensile (Base 100)'}
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 14, height: 0, borderTop: '2px dashed #dc2626', display: 'inline-block' }} />
@@ -192,7 +196,7 @@ export default function WorksSalChart({
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 14, height: 3, background: '#0284c7', display: 'inline-block' }} />
-            Media SAL (IS_px)
+            {hasTabellaC ? 'Media SAL (ISSAL_px)' : 'Media SAL (IS_px)'}
           </span>
         </div>
       </div>
@@ -205,7 +209,9 @@ export default function WorksSalChart({
       >
         {ticks.map((t, i) => {
           const y = yForValue(t)
-          return (
+          const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
+
+  return (
             <g key={i}>
               <line x1={PAD.left} y1={y} x2={SVG_W - PAD.right} y2={y} stroke="var(--color-border-lighter)" strokeWidth={1} />
               <text x={PAD.left - 8} y={y + 3} textAnchor="end" fontSize={10} fill="var(--color-text-muted)">
@@ -222,7 +228,9 @@ export default function WorksSalChart({
           const bandX = Math.min(x1, x2) - 6
           const bandW = Math.max(12, Math.abs(x2 - x1) + 12)
           const isSel = sp.sal.id === selectedSalId
-          return (
+          const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
+
+  return (
             <rect
               key={`band-${sp.sal.id}`}
               x={bandX}
@@ -281,7 +289,9 @@ export default function WorksSalChart({
           const segX2 = x1 === x2 ? x2 + 10 : x2
           const yMean = yForValue(sp.meanVal)
           const isSel = sp.sal.id === selectedSalId
-          return (
+          const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
+
+  return (
             <g
               key={`seg-${sp.sal.id}`}
               style={{ cursor: 'pointer' }}
@@ -316,7 +326,9 @@ export default function WorksSalChart({
         {timelineMonths.map((ym, idx) => {
           const show = idx === 0 || idx === timelineMonths.length - 1 || idx % labelEvery === 0
           if (!show) return null
-          return (
+          const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
+
+  return (
             <text
               key={ym}
               x={xForMonth(ym)}

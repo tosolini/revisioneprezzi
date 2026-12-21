@@ -287,7 +287,7 @@ export default function ReportView() {
         }}
       >
         <button
-          onClick={() => navigate(`/cases/${id}`)}
+          onClick={() => navigate(`/cases/${id}/wizard-v2?step=1`)}
           style={{
             padding: '10px 16px',
             borderRadius: 10,
@@ -300,7 +300,7 @@ export default function ReportView() {
             transition: 'all 140ms',
           }}
         >
-          ← Torna alla pratica
+          Modifica Pratica
         </button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button

@@ -14,6 +14,7 @@ interface ReportSection {
   order: number;
 }
 interface ComponentRow {
+  tol_code?: string
   series_id?: string
   weight?: number
   base_value?: number
@@ -768,6 +769,60 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
             )}
           </div>
         )}
+        {data.calculation_method === 'tabella_c' && Array.isArray(data.project_components) && data.project_components.length > 0 && (
+          <div style={{ marginTop: 20 }}>
+            <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
+              Indice sintetico di progetto (IS · tutte le TOL, incluse &le; 4% · verifica soglia &plusmn;3%)
+            </p>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, border: '1px solid #e5e7eb' }}>
+                <thead>
+                  <tr style={{ background: 'var(--color-bg-offset)' }}>
+                    <th style={thStyle}>TOL / Serie ISTAT</th>
+                    <th style={thStyle}>Peso p_i %</th>
+                    <th style={thStyle}>Indice base</th>
+                    <th style={thStyle}>Indice confronto</th>
+                    <th style={thStyle}>Variazione Vi %</th>
+                    <th style={thStyle}>Contributo %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.project_components.map((c: ComponentRow, i: number) => (
+                    <tr key={i} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                      <td style={tdStyle}>
+                        {c.tol_code ? <strong>{c.tol_code} · </strong> : null}
+                        {c.series_id}
+                        {data.series_labels?.[c.series_id || ''] && (
+                          <div style={{ fontSize: 11, fontStyle: 'italic', color: 'var(--color-text-muted)' }}>{data.series_labels[c.series_id || '']}</div>
+                        )}
+                      </td>
+                      <td style={tdStyle}>{c.weight != null ? formatItPercent(c.weight, { maxDecimals: 2 }) : 'N/A'}</td>
+                      <td style={tdStyle}>{c.base_value != null ? formatItNumber(c.base_value, { decimals: 2 }) : 'N/A'}</td>
+                      <td style={tdStyle}>{c.comparison_value != null ? formatItNumber(c.comparison_value, { decimals: 2 }) : 'N/A'}</td>
+                      <td style={tdStyle}>
+                        {c.variation_percent != null
+                          ? formatItPercent(c.variation_percent, { decimals: 4, signed: true })
+                          : 'N/A'}
+                      </td>
+                      <td style={tdStyle}>
+                        {c.contribution_percent != null
+                          ? formatItPercent(c.contribution_percent, { decimals: 4, signed: true })
+                          : c.variation_percent != null && c.weight != null
+                            ? formatItPercent((c.weight / 100) * c.variation_percent, { decimals: 4, signed: true })
+                            : 'N/A'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {data.project_calc_math && (
+              <p style={{ fontFamily: 'monospace', fontSize: 12, marginTop: 8, background: 'var(--color-bg-offset)', padding: '8px 12px', borderRadius: 6 }}>
+                {normalizeLegacyItNumbers(data.project_calc_math)}
+              </p>
+            )}
+          </div>
+        )}
         {data.components && data.components.length > 0 && (
           <div style={{ marginTop: 20 }}>
             <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
@@ -836,6 +891,17 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
               <p style={{ fontFamily: 'monospace', fontSize: 12, marginTop: 8, background: 'var(--color-bg-offset)', padding: '8px 12px', borderRadius: 6 }}>
                 {normalizeLegacyItNumbers(data.calc_math)}
               </p>
+            )}
+            {data.is_manual_estimate && (
+              <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 8, background: '#fffbeb', border: '1px solid #f59e0b', color: '#92400e', fontSize: 12, fontWeight: 600 }}>
+                Stima manuale (non analitica): i pesi specifici ISSAL derivano da percentuali manuali senza computo CME né importi analitici di SAL.
+              </div>
+            )}
+            {data.economic_reconciliation && (
+              <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--color-bg-offset)', fontSize: 12 }}>
+                <strong>Quadratura SAL (Tabella C lett. e):</strong> Netto lavori base gara {formatItCurrency(data.economic_reconciliation.total_base_net)} · Netto contrattuale {formatItCurrency(data.economic_reconciliation.works_contract_net)} + Sicurezza SAL {formatItCurrency(data.economic_reconciliation.safety_costs_sal ?? 0)} = Atteso SAL_cpx {formatItCurrency(data.economic_reconciliation.expected_sal_cpx)}
+                {data.economic_reconciliation.delta != null ? ` (Δ ${formatItCurrency(data.economic_reconciliation.delta, { signed: true })})` : ''}
+              </div>
             )}
           </div>
         )}
@@ -914,9 +980,21 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
         {data.works_calculation_method === 'tabella_c' && (
           <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--color-bg-info)', border: '1px solid var(--color-border-info)', color: 'var(--color-text-info)', fontSize: 12, lineHeight: 1.45 }}>
             <strong>Metodologia alternativa Tabella C (Art. 5, c. 5 Allegato II.2-bis):</strong> tutte le TOL di progetto (comprese quelle &le; 4%) concorrono all&apos;indice sintetico di attivazione IS; ciascun SAL liquida in base al proprio indice specifico ISSAL (netto oneri sicurezza) applicato a SAL_cpx comprensivo sicurezza.
+            {data.determina_reference && (
+              <div style={{ marginTop: 4 }}>
+                <strong>Estremi determina a contrarre / gara:</strong> {data.determina_reference}
+              </div>
+            )}
             {data.tabella_c_motivation && (
               <div style={{ marginTop: 4 }}>
                 <strong>Motivazione determina a contrarre:</strong> {data.tabella_c_motivation}
+              </div>
+            )}
+            {(data.allegato_i3_max_term_month || data.monitoring_cadence || data.dl_activation_date) && (
+              <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                {data.allegato_i3_max_term_month && <span><strong>Base 100 Allegato I.3:</strong> {String(data.allegato_i3_max_term_month).slice(0, 7)}</span>}
+                {data.monitoring_cadence && <span><strong>Monitoraggio Art. 3:</strong> {data.monitoring_cadence}</span>}
+                {data.dl_activation_date && <span><strong>Accertamento DL:</strong> {String(data.dl_activation_date).slice(0, 10)}</span>}
               </div>
             )}
           </div>

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy import func
@@ -260,7 +260,7 @@ def activate_plan(
     if plan.schedule_weekday is None or plan.schedule_hour is None:
         plan.schedule_weekday, plan.schedule_hour = assign_weekly_slot(db)
     plan.status = "active"
-    plan.readiness_checked_at = datetime.utcnow()
+    plan.readiness_checked_at = datetime.now(timezone.utc).replace(tzinfo=None)
     # ensure cycles exist even if scheduling is degraded (missing queries)
     ensure_cycles(db, plan, contract_end)
     db.commit()
@@ -470,7 +470,7 @@ def calculate_cycle(
     db.flush()
     cycle.result_id = rr.id
     cycle.status = "calculated"
-    cycle.calculated_at = datetime.utcnow()
+    cycle.calculated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     # snapshot
     cycle.snapshot_json = _build_snapshot(cycle, result, cfg)
     cycle.snapshot_hash = _hash_snapshot(cycle.snapshot_json)
@@ -497,7 +497,7 @@ def approve_cycle(db: Session, cycle: RevisionCycle, approved_by: str) -> None:
     if cycle.status != "calculated":
         raise ValueError("cycle not calculated")
     cycle.status = "approved"
-    cycle.approved_at = datetime.utcnow()
+    cycle.approved_at = datetime.now(timezone.utc).replace(tzinfo=None)
     cycle.approved_by = approved_by
     db.commit()
 
@@ -601,7 +601,7 @@ def recalculate_all_cycles(db: Session, case_id, default_amount: float | None = 
             db.flush()
             cyc.result_id = rr.id
             cyc.status = "calculated"
-            cyc.calculated_at = datetime.utcnow()
+            cyc.calculated_at = datetime.now(timezone.utc).replace(tzinfo=None)
             cyc.snapshot_json = _build_snapshot(cyc, result, cfg)
             cyc.snapshot_hash = _hash_snapshot(cyc.snapshot_json)
             db.commit()
@@ -626,7 +626,7 @@ def _build_snapshot(cycle: RevisionCycle, result: dict, cfg: dict) -> dict:
             "status": cycle.status,
         },
         "result": result,
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
     }
 
 

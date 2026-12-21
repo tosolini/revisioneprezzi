@@ -93,6 +93,10 @@ def create_works_sal(case_id: str, payload: WorksSalCreate, db: Session = Depend
             is_final=payload.is_final,
             notes=payload.notes,
             auto_calculate=payload.auto_calculate,
+            cumulative_amount=payload.cumulative_amount,
+            safety_costs_sal=payload.safety_costs_sal,
+            accounting_mode=payload.accounting_mode,
+            dl_activation_date=payload.dl_activation_date,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
@@ -120,6 +124,10 @@ def update_works_sal(
             is_final=payload.is_final,
             notes=payload.notes,
             auto_calculate=payload.auto_calculate,
+            cumulative_amount=payload.cumulative_amount,
+            safety_costs_sal=payload.safety_costs_sal,
+            accounting_mode=payload.accounting_mode,
+            dl_activation_date=payload.dl_activation_date,
         )
     except PermissionError as exc:
         raise HTTPException(409, str(exc))
@@ -265,6 +273,10 @@ def create_works_variant(
             approval_date=payload.approval_date,
             approval_reference=payload.approval_reference,
             new_contract_amount=payload.new_contract_amount,
+            new_base_works_amount=payload.new_base_works_amount,
+            new_safety_costs_psc=payload.new_safety_costs_psc,
+            new_tender_discount_percent=payload.new_tender_discount_percent,
+            psc_allocation_method=payload.psc_allocation_method,
             tol_selections=payload.tol_selections,
             notes=payload.notes,
         )
@@ -296,6 +308,10 @@ def update_works_variant(
             approval_reference=payload.approval_reference,
             new_contract_amount=payload.new_contract_amount,
             clear_new_contract_amount=payload.clear_new_contract_amount,
+            new_base_works_amount=payload.new_base_works_amount,
+            new_safety_costs_psc=payload.new_safety_costs_psc,
+            new_tender_discount_percent=payload.new_tender_discount_percent,
+            psc_allocation_method=payload.psc_allocation_method,
             tol_selections=payload.tol_selections,
             notes=payload.notes,
         )

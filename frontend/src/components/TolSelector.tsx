@@ -8,9 +8,12 @@ interface TolOption {
   is_specialized: boolean
 }
 
-interface TolSelection {
+export interface TolSelection {
   code: string
   weight: number
+  works_base_amount?: number | null
+  safety_amount_psc?: number | null
+  safety_incidence_percent?: number | null
 }
 
 interface TolSelectorProps {
@@ -19,6 +22,7 @@ interface TolSelectorProps {
   multiSelect?: boolean
   disabled?: boolean
   worksMethod?: 'tabella_b' | 'tabella_c'
+  forbidZeroWeight?: boolean
   restrictToCodes?: string[]
   lockExistingCodes?: boolean
 }
@@ -29,6 +33,7 @@ export default function TolSelector({
   multiSelect = false,
   disabled = false,
   worksMethod = 'tabella_b',
+  forbidZeroWeight = false,
   restrictToCodes,
   lockExistingCodes = false,
 }: TolSelectorProps) {
@@ -116,7 +121,8 @@ export default function TolSelector({
   }
 
   const totalWeight = value.reduce((sum, s) => sum + s.weight, 0)
-  const isWeightValid = Math.abs(totalWeight - 100) < 0.01
+  const hasZeroWeight = (worksMethod === 'tabella_c' || forbidZeroWeight) && value.some(s => s.weight <= 0)
+  const isWeightValid = Math.abs(totalWeight - 100) < 0.01 && !hasZeroWeight
   const belowFourTols = multiSelect && value.length > 1
     ? value.filter(s => s.weight > 0 && (worksMethod === 'tabella_c' ? s.weight <= 4 : s.weight < 4))
     : []
@@ -485,7 +491,11 @@ export default function TolSelector({
                   color: isWeightValid ? 'var(--color-text-success)' : 'var(--color-text-error)',
                 }}
               >
-                {isWeightValid ? '✓ Pesi corretti' : '⚠️ La somma dei pesi deve essere 100%'}
+                {hasZeroWeight
+                  ? '⚠️ In Tabella C ogni TOL di progetto deve avere peso > 0%'
+                  : isWeightValid
+                    ? '✓ Pesi corretti'
+                    : '⚠️ La somma dei pesi deve essere 100%'}
               </p>
             </div>
           )}

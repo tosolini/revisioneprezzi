@@ -24,6 +24,9 @@ _LOG = logging.getLogger(__name__)
 class TolSelectionSchema(BaseModel):
     code: str
     weight: float
+    works_base_amount: float | None = None
+    safety_amount_psc: float | None = None
+    safety_incidence_percent: float | None = None
 
 
 class WizardCpvSelection(BaseModel):
@@ -65,6 +68,16 @@ class WizardV2State(BaseModel):
     works_pre_tol: bool = False
     works_calculation_method: Literal["tabella_b", "tabella_c"] = "tabella_b"
     tabella_c_motivation: str | None = None
+    determina_reference: str | None = None
+    tender_docs_tabella_c_explicit: bool = False
+    base_works_amount: float | None = None
+    safety_costs_psc: float | None = None
+    tender_discount_percent: float | None = None
+    psc_allocation_method: Literal["proportional", "specific_incidence"] = "proportional"
+    project_weight_basis: Literal["base_tender", "award_post_discount"] = "base_tender"
+    allegato_i3_enabled: bool = False
+    allegato_i3_max_term_month: str | None = None
+    monitoring_cadence: Literal["at_sal", "monthly", "quarterly"] = "at_sal"
     pre_tol_threshold_override: float | None = None
     pre_tol_recognition_override: float | None = None
     cpv_code: str | None = None
@@ -86,6 +99,10 @@ class WizardV2State(BaseModel):
     sal1_period_start: str | None = None
     sal1_period_end: str | None = None
     sal1_amount: float | None = None
+    sal1_accounting_mode: Literal["incremental", "cumulative"] = "incremental"
+    sal1_safety_costs_sal: float | None = None
+    sal1_cumulative_amount: float | None = None
+    sal1_dl_activation_date: str | None = None
     sal1_tol_breakdown: WorksSalTolBreakdown | None = None
 
 
@@ -194,6 +211,50 @@ def get_wizard_v2_state(case_id: UUID, db: Session = Depends(get_db)) -> WizardV
     )
 
 
+def _normalize_for_compare(value: object) -> object:
+    """Normalizza i valori per evitare falsi positivi tra None, stringa vuota e dict vuoti."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    if isinstance(value, dict):
+        normalized = {k: _normalize_for_compare(v) for k, v in value.items()}
+        return normalized or None
+    if isinstance(value, list):
+        return [_normalize_for_compare(v) for v in value]
+    return value
+
+
+def _has_wizard_data_changed(prev_state: dict, payload: WizardV2State) -> bool:
+    """Ritorna True se almeno un campo dati dello stato wizard è cambiato rispetto al DB.
+
+    Esclude `current_step`, così riaprire una pratica chiusa e scorrere gli step
+    senza modificare alcun campo non la riporta in bozza.
+    """
+    if not prev_state:
+        return True
+    prev_copy = dict(prev_state)
+    prev_copy["contract_type"] = normalize_contract_type(prev_copy.get("contract_type"))
+    if prev_copy.get("works_pre_tol"):
+        prev_copy["works_calculation_method"] = "tabella_b"
+    try:
+        prev_model = WizardV2State(**prev_copy)
+    except Exception:
+        return True
+
+    prev_dump = prev_model.model_dump(exclude={"current_step"})
+    new_dump = payload.model_dump(exclude={"current_step"})
+
+    # Legacy: None e "point" sono equivalenti per averaging_mode.
+    if prev_dump.get("averaging_mode") in (None, "point") and new_dump.get("averaging_mode") in (
+        None,
+        "point",
+    ):
+        prev_dump["averaging_mode"] = "point"
+        new_dump["averaging_mode"] = "point"
+
+    return _normalize_for_compare(prev_dump) != _normalize_for_compare(new_dump)
+
+
 @router.put("")
 def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = Depends(get_db)):
     case = db.query(CaseFile).filter(CaseFile.id == case_id).first()
@@ -223,6 +284,17 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
         except (json.JSONDecodeError, TypeError):
             prev_state = {}
 
+    data_changed = _has_wizard_data_changed(prev_state, payload)
+    # Se una pratica chiusa viene sfogliata negli step 1..4 senza modificare alcun dato,
+    # resta completed allo step 5.
+    if case.status == "completed" and payload.current_step < 5 and not data_changed:
+        return {
+            "status": "ok",
+            "case_id": str(case_id),
+            "case_status": case.status,
+            "changed": False,
+        }
+
     prev_method = prev_state.get("works_calculation_method") or "tabella_b"
     if (
         payload.contract_type == "works"
@@ -246,6 +318,36 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
                     "l'approvazione delle SAL."
                 ),
             )
+
+    if (
+        payload.contract_type == "works"
+        and not payload.works_pre_tol
+        and payload.works_calculation_method == "tabella_c"
+        and payload.current_step >= 3
+    ):
+        if not (payload.tabella_c_motivation or "").strip():
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Art. 5, c. 5 Allegato II.2-bis: in metodologia Tabella C è obbligatorio "
+                    "indicare la motivazione nella determina a contrarre o nei documenti iniziali di gara."
+                ),
+            )
+        if any(sel.weight <= 0 for sel in payload.tol_selections):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Art. 4, c. 3, lett. b) e Tabella C p. 2: tutte le TOL di progetto "
+                    "devono avere peso > 0% (l'espunzione <= 4% non si applica in Tabella C)."
+                ),
+            )
+
+    if payload.contract_type == "works" and payload.tol_selections and payload.sal1_tol_breakdown:
+        valid_codes = {s.code for s in payload.tol_selections}
+        if payload.sal1_tol_breakdown.mode != "cme_items":
+            payload.sal1_tol_breakdown.items = [
+                it for it in payload.sal1_tol_breakdown.items if it.tol_code in valid_codes
+            ]
 
     if existing:
         existing.field_value = json.dumps(payload.model_dump())
@@ -279,27 +381,65 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
         contract.execution_start_date = _parse_iso_date(payload.execution_start_date)
         contract.contract_end_date = _parse_iso_date(payload.contract_end_date)
         contract.duration_months = payload.duration_months
+        if payload.contract_type == "works":
+            contract.base_works_amount = payload.base_works_amount
+            contract.safety_costs_psc = payload.safety_costs_psc
+            contract.tender_discount_percent = payload.tender_discount_percent
+            contract.psc_allocation_method = payload.psc_allocation_method
+            contract.project_weight_basis = payload.project_weight_basis
+            contract.determina_reference = (
+                payload.determina_reference.strip()
+                if isinstance(payload.determina_reference, str)
+                and payload.determina_reference.strip()
+                else None
+            )
+            contract.allegato_i3_max_term_month = (
+                _parse_iso_date(payload.allegato_i3_max_term_month)
+                if payload.allegato_i3_enabled
+                else None
+            )
+            contract.monitoring_cadence = payload.monitoring_cadence
 
     if payload.contract_type == "works":
         # Mantieni le TolAssignment sincronizzate con lo stato wizard.
         db.query(TolAssignment).filter(TolAssignment.case_id == case_id).delete()
         if not payload.works_pre_tol:
+            disc = float(payload.tender_discount_percent or 0.0)
             for sel in payload.tol_selections:
+                amt_alloc: float | None = None
+                if sel.works_base_amount is not None:
+                    w_contract = float(sel.works_base_amount) * (1.0 - disc / 100.0)
+                    amt_alloc = round(w_contract + float(sel.safety_amount_psc or 0.0), 2)
                 db.add(
                     TolAssignment(
                         case_id=case_id,
                         tol_code=sel.code,
                         weight_percent=sel.weight,
+                        amount_allocated=amt_alloc,
+                        works_base_amount=sel.works_base_amount,
+                        safety_amount_psc=sel.safety_amount_psc,
+                        safety_incidence_percent=sel.safety_incidence_percent,
                     )
                 )
         prev_base = _parse_iso_date(prev_state.get("base_period"))
         new_base = _parse_iso_date(payload.base_period)
+        prev_eff_i3 = (
+            _parse_iso_date(prev_state.get("allegato_i3_max_term_month"))
+            if prev_state.get("allegato_i3_enabled")
+            else None
+        )
+        new_eff_i3 = (
+            _parse_iso_date(payload.allegato_i3_max_term_month)
+            if payload.allegato_i3_enabled
+            else None
+        )
         prev_tols = prev_state.get("tol_selections") or []
         new_tols = [s.model_dump() for s in payload.tol_selections]
         prev_cfg = prev_state.get("indices_config")
         new_cfg = payload.indices_config.model_dump() if payload.indices_config else None
         if (
             prev_base != new_base
+            or prev_eff_i3 != new_eff_i3
             or prev_tols != new_tols
             or prev_cfg != new_cfg
             or bool(prev_state.get("works_pre_tol")) != bool(payload.works_pre_tol)
@@ -310,15 +450,17 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
                 prev_state.get("pre_tol_recognition_override")
                 != payload.pre_tol_recognition_override
             )
+            or prev_state.get("tender_discount_percent") != payload.tender_discount_percent
         ):
             from app.services.works_sal_service import invalidate_unapproved_sals_on_config_change
 
             invalidate_unapproved_sals_on_config_change(
                 db,
                 case_id,
-                new_base_period=new_base,
+                new_base_period=(new_eff_i3 or new_base),
                 only_origin=(
                     prev_base == new_base
+                    and prev_eff_i3 == new_eff_i3
                     and bool(prev_state.get("works_pre_tol")) == bool(payload.works_pre_tol)
                     and prev_method == payload.works_calculation_method
                 ),
@@ -355,6 +497,15 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
         payload.result is not None or payload.contract_type == "works"
     ):
         case.status = "completed"
+    elif case.status == "completed" and payload.current_step < 5 and data_changed:
+        # Un campo dati è stato modificato su una pratica chiusa: torna in bozza
+        # finché l'utente non ricalcola/completa nuovamente il passaggio 5.
+        case.status = "draft"
 
     db.commit()
-    return {"status": "ok", "case_id": str(case_id)}
+    return {
+        "status": "ok",
+        "case_id": str(case_id),
+        "case_status": case.status,
+        "changed": data_changed,
+    }

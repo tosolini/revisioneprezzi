@@ -226,7 +226,7 @@ def run_due(
 
                 if data_ok:
                     cyc.status = "ready"
-                    cyc.data_ready_at = datetime.utcnow()
+                    cyc.data_ready_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 else:
                     cyc.status = "waiting_data"
                 details.append({"plan": str(plan.id), "cycle": str(cyc.id), "status": cyc.status})
@@ -259,7 +259,7 @@ def run_due(
         except Exception:
             # rilascio lock best-effort
             pass
-        run.finished_at = datetime.utcnow()
+        run.finished_at = datetime.now(timezone.utc).replace(tzinfo=None)
         run.plans_evaluated = plans_evaluated
         run.cycles_created = cycles_created
         run.queries_run = queries_run

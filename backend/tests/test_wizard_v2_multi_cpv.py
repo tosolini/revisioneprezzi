@@ -4,14 +4,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 
-def _new_case(client: TestClient) -> str:
-    resp = client.post("/api/v1/cases", json={"title": "Multi CPV test"})
+def _new_case(client: TestClient, label: str, track_case) -> str:
+    resp = client.post("/api/v1/cases", json={"title": f"[TEST] multi_cpv - {label}"})
     assert resp.status_code == 201
-    return resp.json()["id"]
+    return track_case(resp.json()["id"])
 
 
-def test_put_get_multi_cpv(client: TestClient, db: Session):
-    case_id = _new_case(client)
+def test_put_get_multi_cpv(client: TestClient, db: Session, track_case):
+    case_id = _new_case(client, "persistenza multi-CPV e ATECO", track_case)
 
     payload = {
         "current_step": 2,
@@ -52,9 +52,9 @@ def test_put_get_multi_cpv(client: TestClient, db: Session):
     assert state["cpv_code"] == "50330000-7"
 
 
-def test_put_single_cpv_backward_compat(client: TestClient, db: Session):
+def test_put_single_cpv_backward_compat(client: TestClient, db: Session, track_case):
     """Put con solo cpv_code (vecchio flusso) crea un unico assignment."""
-    case_id = _new_case(client)
+    case_id = _new_case(client, "singolo CPV retro-compat", track_case)
 
     payload = {
         "current_step": 2,
