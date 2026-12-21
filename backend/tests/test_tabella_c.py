@@ -827,3 +827,49 @@ def test_tabella_c_allegato_i3_and_manual_weights_flag(client, db):
         if case_id:
             client.delete(f"/api/v1/cases/{case_id}")
         _cleanup_series(db, [s_a], [tol_a])
+
+
+def test_cme_xlsx_hardening_rejects_corrupt_and_caps_columns(client):
+    """XLSX corrotto -> 400 (mai 500); celle con colonna oltre MAX_XLSX_COLS ignorate."""
+    import io
+    import zipfile
+
+    r_case = client.post("/api/v1/cases", json={"title": "Test XLSX Hardening"})
+    assert r_case.status_code in (200, 201)
+    case_id = r_case.json()["id"]
+    xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    try:
+        # 1. File .xlsx non valido / corrotto -> HTTP 400 pulito
+        r_bad = client.post(
+            f"/api/v1/cases/{case_id}/works-cme/parse",
+            files={"file": ("corrupt.xlsx", b"not-a-zip-file", xlsx_mime)},
+        )
+        assert r_bad.status_code == 400
+
+        # 2. Cella con riferimento colonna enorme (r="ZZZZZ1") non provoca allocazione DoS
+        buf = io.BytesIO()
+        sheet_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            "<sheetData>"
+            '<row r="1">'
+            '<c r="A1" t="inlineStr"><is><t>Descrizione</t></is></c>'
+            '<c r="B1" t="inlineStr"><is><t>TOL</t></is></c>'
+            '<c r="ZZZZZ1" t="inlineStr"><is><t>BOMB</t></is></c>'
+            "</row>"
+            '<row r="2">'
+            '<c r="A2" t="inlineStr"><is><t>Scavi</t></is></c>'
+            '<c r="B2" t="inlineStr"><is><t>TOL.1</t></is></c>'
+            "</row>"
+            "</sheetData></worksheet>"
+        )
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+        r_ok = client.post(
+            f"/api/v1/cases/{case_id}/works-cme/parse",
+            files={"file": ("huge_col.xlsx", buf.getvalue(), xlsx_mime)},
+        )
+        assert r_ok.status_code == 200, r_ok.text
+        assert r_ok.json()["items_count"] == 1
+    finally:
+        client.delete(f"/api/v1/cases/{case_id}")

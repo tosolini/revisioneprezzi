@@ -144,68 +144,100 @@ def _col_letters_to_idx(ref: str) -> int:
     return max(0, idx - 1)
 
 
+MAX_XLSX_ENTRY_BYTES = 25 * 1024 * 1024
+MAX_XLSX_COLS = 100
+MAX_CME_ROWS = 20_000
+
+
+def _read_zip_entry_bounded(zf: zipfile.ZipFile, name: str) -> bytes:
+    """Legge una entry ZIP limitando la dimensione decompressa (difesa zip bomb)."""
+    info = zf.getinfo(name)
+    if info.file_size > MAX_XLSX_ENTRY_BYTES:
+        raise ValueError("File XLSX troppo grande una volta decompresso (limite 25 MB per foglio).")
+    with zf.open(info, "r") as fh:
+        data = fh.read(MAX_XLSX_ENTRY_BYTES + 1)
+    if len(data) > MAX_XLSX_ENTRY_BYTES:
+        raise ValueError("File XLSX troppo grande una volta decompresso (limite 25 MB per foglio).")
+    return data
+
+
 def _read_xlsx_rows(content: bytes) -> list[list[str]]:
     """Legge il primo foglio .xlsx tramite zipfile + defusedxml (zero dipendenze extra)."""
-    with zipfile.ZipFile(io.BytesIO(content)) as zf:
-        shared_strings: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
-            ss_root = DefusedET.fromstring(zf.read("xl/sharedStrings.xml"))
-            for si in ss_root.iter():
-                if si.tag.endswith("}si") or si.tag == "si":
-                    parts = [
-                        t.text or ""
-                        for t in si.iter()
-                        if t.tag.endswith("}t") or t.tag == "t"
-                    ]
-                    shared_strings.append("".join(parts))
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            shared_strings: list[str] = []
+            if "xl/sharedStrings.xml" in zf.namelist():
+                ss_bytes = _read_zip_entry_bounded(zf, "xl/sharedStrings.xml")
+                ss_root = DefusedET.fromstring(ss_bytes)
+                for si in ss_root.iter():
+                    if si.tag.endswith("}si") or si.tag == "si":
+                        parts = [
+                            t.text or ""
+                            for t in si.iter()
+                            if t.tag.endswith("}t") or t.tag == "t"
+                        ]
+                        shared_strings.append("".join(parts))
 
-        sheet_candidates = sorted(
-            n for n in zf.namelist() if re.match(r"^xl/worksheets/sheet\d+\.xml$", n)
-        )
-        if not sheet_candidates:
-            raise ValueError("Nessun foglio di lavoro trovato nel file XLSX.")
-        sheet_root = DefusedET.fromstring(zf.read(sheet_candidates[0]))
+            sheet_candidates = sorted(
+                n for n in zf.namelist() if re.match(r"^xl/worksheets/sheet\d+\.xml$", n)
+            )
+            if not sheet_candidates:
+                raise ValueError("Nessun foglio di lavoro trovato nel file XLSX.")
+            sheet_bytes = _read_zip_entry_bounded(zf, sheet_candidates[0])
+            sheet_root = DefusedET.fromstring(sheet_bytes)
+    except ValueError:
+        raise
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, KeyError, OSError, RuntimeError) as exc:
+        raise ValueError("File XLSX corrotto o non valido.") from exc
+    except Exception as exc:
+        if "ParseError" in type(exc).__name__ or "DefusedXml" in type(exc).__name__:
+            raise ValueError("Contenuto XML del file XLSX non valido.") from exc
+        raise
 
-        rows: list[list[str]] = []
-        for row_el in sheet_root.iter():
-            if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
+    rows: list[list[str]] = []
+    for row_el in sheet_root.iter():
+        if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
+            continue
+        if len(rows) >= MAX_CME_ROWS:
+            raise ValueError(f"Il file CME supera il limite massimo di {MAX_CME_ROWS} righe.")
+        row_map: dict[int, str] = {}
+        max_idx = -1
+        for cell_el in row_el:
+            if not (cell_el.tag.endswith("}c") or cell_el.tag == "c"):
                 continue
-            row_map: dict[int, str] = {}
-            max_idx = -1
-            for cell_el in row_el:
-                if not (cell_el.tag.endswith("}c") or cell_el.tag == "c"):
-                    continue
-                ref = cell_el.attrib.get("r", "")
-                c_idx = _col_letters_to_idx(ref) if ref else (max_idx + 1)
-                max_idx = max(max_idx, c_idx)
-                c_type = cell_el.attrib.get("t", "")
-                val_text = ""
-                if c_type == "inlineStr":
-                    val_text = "".join(
-                        t.text or ""
-                        for t in cell_el.iter()
-                        if t.tag.endswith("}t") or t.tag == "t"
-                    )
-                else:
-                    v_el = next(
-                        (ch for ch in cell_el if ch.tag.endswith("}v") or ch.tag == "v"),
-                        None,
-                    )
-                    if v_el is not None and v_el.text is not None:
-                        raw_v = v_el.text
-                        if c_type == "s":
-                            try:
-                                val_text = shared_strings[int(raw_v)]
-                            except (ValueError, IndexError):
-                                val_text = raw_v
-                        else:
+            ref = cell_el.attrib.get("r", "")
+            c_idx = _col_letters_to_idx(ref) if ref else (max_idx + 1)
+            if c_idx >= MAX_XLSX_COLS:
+                continue
+            max_idx = max(max_idx, c_idx)
+            c_type = cell_el.attrib.get("t", "")
+            val_text = ""
+            if c_type == "inlineStr":
+                val_text = "".join(
+                    t.text or ""
+                    for t in cell_el.iter()
+                    if t.tag.endswith("}t") or t.tag == "t"
+                )
+            else:
+                v_el = next(
+                    (ch for ch in cell_el if ch.tag.endswith("}v") or ch.tag == "v"),
+                    None,
+                )
+                if v_el is not None and v_el.text is not None:
+                    raw_v = v_el.text
+                    if c_type == "s":
+                        try:
+                            val_text = shared_strings[int(raw_v)]
+                        except (ValueError, IndexError):
                             val_text = raw_v
-                row_map[c_idx] = val_text.strip()
-            if max_idx >= 0:
-                row_vals = [row_map.get(i, "") for i in range(max_idx + 1)]
-                if any(v != "" for v in row_vals):
-                    rows.append(row_vals)
-        return rows
+                    else:
+                        val_text = raw_v
+            row_map[c_idx] = val_text.strip()
+        if max_idx >= 0:
+            row_vals = [row_map.get(i, "") for i in range(max_idx + 1)]
+            if any(v != "" for v in row_vals):
+                rows.append(row_vals)
+    return rows
 
 
 def _read_csv_rows(content: bytes) -> list[list[str]]:

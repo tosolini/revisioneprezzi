@@ -84,7 +84,7 @@ async def parse_works_cme_upload(
     db: Session = Depends(get_db),
 ):
     _case_or_404(db, case_id)
-    content = await file.read()
+    content = await file.read(MAX_CME_FILE_BYTES + 1)
     if len(content) > MAX_CME_FILE_BYTES:
         raise HTTPException(413, "File CME troppo grande (limite 15 MB).")
     try:
@@ -116,7 +116,7 @@ async def import_works_cme_file(
     db: Session = Depends(get_db),
 ):
     case = _case_or_404(db, case_id)
-    content = await file.read()
+    content = await file.read(MAX_CME_FILE_BYTES + 1)
     if len(content) > MAX_CME_FILE_BYTES:
         raise HTTPException(413, "File CME troppo grande (limite 15 MB).")
     try:
