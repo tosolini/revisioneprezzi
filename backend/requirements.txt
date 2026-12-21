@@ -1,4 +1,4 @@
-fastapi==0.168.0
+fastapi==0.168.3
 uvicorn[standard]==0.56.0
 sqlalchemy==2.0.59
 alembic==1.20.1
@@ -6,14 +6,14 @@ psycopg2-binary==2.9.13
 pydantic==2.14.4
 pydantic-settings==2.16.4
 python-dateutil==4.0.0
-pyyaml==6.0.4
+pyyaml==6.0.5
 requests==2.34.2
 pytest==9.2.0
 pytest-asyncio==1.5.0
 pytest-cov==7.1.0
 httpx==0.29.0
-ruff==0.17.7
+ruff==0.17.8
 jinja2==3.1.6
-python-multipart==0.0.34
+python-multipart==0.0.36
 defusedxml==0.7.1
 setuptools>=84.2.1  # CVE-2025-47273 (78.1.1) + CVE-2026-59890 (83.0.0)
