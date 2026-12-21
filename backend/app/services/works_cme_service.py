@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import re
 import uuid
 import zipfile
@@ -49,7 +50,7 @@ def parse_number_flexible(raw: Any) -> float | None:
         return None
     if isinstance(raw, (int, float)):
         v = float(raw)
-        return v if v == v else None
+        return v if not math.isnan(v) else None
     s = str(raw).strip()
     if not s:
         return None
@@ -64,7 +65,7 @@ def parse_number_flexible(raw: Any) -> float | None:
         s = s.replace(",", ".")
     try:
         v = float(s)
-        return v if v == v else None
+        return v if not math.isnan(v) else None
     except ValueError:
         return None
 
