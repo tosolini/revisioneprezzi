@@ -228,7 +228,6 @@ export default function WorksSalChart({
           const bandX = Math.min(x1, x2) - 6
           const bandW = Math.max(12, Math.abs(x2 - x1) + 12)
           const isSel = sp.sal.id === selectedSalId
-          const hasTabellaC = doneSals.some(s => s.calculation_method === 'tabella_c')
 
   return (
             <rect
