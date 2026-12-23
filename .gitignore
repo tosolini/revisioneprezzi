@@ -61,3 +61,6 @@ omp-session-*.html
 .github/workflows/opencode.yml
 opencode.json
 
+# Copia locale duplicata del repository — mai versionare
+https-github.com-tosolini-revisioneprezzi/
+

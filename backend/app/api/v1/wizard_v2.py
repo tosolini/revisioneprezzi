@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -67,8 +67,9 @@ class WizardV2State(BaseModel):
     tol_selections: list[TolSelectionSchema] = []
     works_pre_tol: bool = False
     works_calculation_method: Literal["tabella_b", "tabella_c"] = "tabella_b"
-    tabella_c_motivation: str | None = None
-    determina_reference: str | None = None
+    tabella_c_motivation: str | None = Field(default=None, max_length=1000)
+    determina_reference: str | None = Field(default=None, max_length=255)
+    clause_reference: str | None = Field(default=None, max_length=255)
     tender_docs_tabella_c_explicit: bool = False
     base_works_amount: float | None = None
     safety_costs_psc: float | None = None
@@ -325,15 +326,9 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
         and payload.works_calculation_method == "tabella_c"
         and payload.current_step >= 3
     ):
-        if not (payload.tabella_c_motivation or "").strip():
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Art. 5, c. 5 Allegato II.2-bis: in metodologia Tabella C è obbligatorio "
-                    "indicare la motivazione nella determina a contrarre o nei documenti "
-                    "iniziali di gara."
-                ),
-            )
+        # I campi documentali (motivazione, estremi determina, clausola, conferma gara)
+        # non incidono sul calcolo e restano non bloccanti per consentire anche simulazioni;
+        # sono comunque salvati e riportati nei Report Web/PDF per la conformità Art. 5, c. 5.
         if any(sel.weight <= 0 for sel in payload.tol_selections):
             raise HTTPException(
                 status_code=400,
@@ -392,6 +387,12 @@ def save_wizard_v2_state(case_id: UUID, payload: WizardV2State, db: Session = De
                 payload.determina_reference.strip()
                 if isinstance(payload.determina_reference, str)
                 and payload.determina_reference.strip()
+                else None
+            )
+            contract.clause_reference = (
+                payload.clause_reference.strip()
+                if isinstance(payload.clause_reference, str)
+                and payload.clause_reference.strip()
                 else None
             )
             contract.allegato_i3_max_term_month = (

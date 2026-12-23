@@ -156,6 +156,7 @@ interface WizardData {
   works_calculation_method?: 'tabella_b' | 'tabella_c'
   tabella_c_motivation?: string
   determina_reference?: string
+  clause_reference?: string
   tender_docs_tabella_c_explicit?: boolean
   base_works_amount?: number | null
   safety_costs_psc?: number | null
@@ -1043,6 +1044,7 @@ export default function CaseWizardV2() {
     works_calculation_method: 'tabella_b',
     tabella_c_motivation: '',
     determina_reference: '',
+    clause_reference: '',
     tender_docs_tabella_c_explicit: false,
     base_works_amount: null,
     safety_costs_psc: null,
@@ -1202,6 +1204,8 @@ export default function CaseWizardV2() {
             typeof s['tabella_c_motivation'] === 'string' ? s['tabella_c_motivation'] : '',
           determina_reference:
             typeof s['determina_reference'] === 'string' ? s['determina_reference'] : '',
+          clause_reference:
+            typeof s['clause_reference'] === 'string' ? s['clause_reference'] : '',
           tender_docs_tabella_c_explicit: s['tender_docs_tabella_c_explicit'] === true,
           base_works_amount: asNumber(s['base_works_amount']),
           safety_costs_psc: asNumber(s['safety_costs_psc']),
@@ -1330,6 +1334,7 @@ export default function CaseWizardV2() {
             d.works_pre_tol ? 'tabella_b' : (d.works_calculation_method ?? 'tabella_b'),
           tabella_c_motivation: d.tabella_c_motivation?.trim() || null,
           determina_reference: d.determina_reference?.trim() || null,
+          clause_reference: d.clause_reference?.trim() || null,
           tender_docs_tabella_c_explicit: d.tender_docs_tabella_c_explicit === true,
           base_works_amount: d.base_works_amount ?? null,
           safety_costs_psc: d.safety_costs_psc ?? null,
@@ -2219,6 +2224,7 @@ export default function CaseWizardV2() {
                 data.works_pre_tol ? 'tabella_b' : (data.works_calculation_method ?? 'tabella_b'),
               tabella_c_motivation: data.tabella_c_motivation?.trim() || null,
               determina_reference: data.determina_reference?.trim() || null,
+              clause_reference: data.clause_reference?.trim() || null,
               tender_docs_tabella_c_explicit: data.tender_docs_tabella_c_explicit === true,
               base_works_amount: data.base_works_amount ?? null,
               safety_costs_psc: data.safety_costs_psc ?? null,
@@ -2641,7 +2647,6 @@ export default function CaseWizardV2() {
           const total = sels.reduce((sum, s) => sum + (s.weight ?? 0), 0)
           if (Math.abs(total - 100) >= 0.01) return false
           if (data.works_calculation_method === 'tabella_c') {
-            if (!(data.tabella_c_motivation ?? '').trim()) return false
             if (sels.some(s => (s.weight ?? 0) <= 0)) return false
           }
           return true
@@ -2685,7 +2690,6 @@ export default function CaseWizardV2() {
           const total = sels.reduce((sum, s) => sum + (s.weight ?? 0), 0)
           if (Math.abs(total - 100) >= 0.01) return false
           if (data.works_calculation_method === 'tabella_c') {
-            if (!(data.tabella_c_motivation ?? '').trim()) return false
             if (sels.some(s => (s.weight ?? 0) <= 0)) return false
           }
           return true
@@ -3810,15 +3814,22 @@ export default function CaseWizardV2() {
                             )
                           })}
                         </div>
-                        {method === 'tabella_c' && (
+                        {method === 'tabella_c' && (() => {
+                          const hasMissingDocs =
+                            !(data.determina_reference ?? '').trim()
+                            || !(data.clause_reference ?? '').trim()
+                            || data.tender_docs_tabella_c_explicit !== true
+                            || !(data.tabella_c_motivation ?? '').trim()
+                          return (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
                               <div>
                                 <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
-                                  Estremi determina a contrarre / documenti gara
+                                  Estremi determina a contrarre / documenti gara (consigliato)
                                 </label>
                                 <input
                                   type="text"
+                                  maxLength={255}
                                   value={data.determina_reference ?? ''}
                                   disabled={hasApprovedSal}
                                   onChange={e => setDataField('determina_reference', e.target.value)}
@@ -3835,24 +3846,48 @@ export default function CaseWizardV2() {
                                   }}
                                 />
                               </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
+                                  Riferimento clausola contrattuale (Art. 5, c. 5 · consigliato)
+                                </label>
+                                <input
+                                  type="text"
+                                  maxLength={255}
+                                  value={data.clause_reference ?? ''}
+                                  disabled={hasApprovedSal}
+                                  onChange={e => setDataField('clause_reference', e.target.value)}
+                                  placeholder="es. Art. 28 Capitolato Speciale d'Appalto"
+                                  style={{
+                                    width: '100%',
+                                    padding: '8px 10px',
+                                    borderRadius: 8,
+                                    border: '1px solid var(--color-border)',
+                                    background: 'var(--color-bg-input)',
+                                    color: 'var(--color-text-primary)',
+                                    fontSize: 12.5,
+                                    boxSizing: 'border-box',
+                                  }}
+                                />
+                              </div>
                               <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: 6 }}>
-                                <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center', fontSize: 12, fontWeight: 600, cursor: hasApprovedSal ? 'not-allowed' : 'pointer' }}>
+                                <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center', fontSize: 12, fontWeight: 600, cursor: hasApprovedSal ? 'not-allowed' : 'pointer', color: 'var(--color-text-primary)' }}>
                                   <input
                                     type="checkbox"
                                     checked={data.tender_docs_tabella_c_explicit === true}
                                     disabled={hasApprovedSal}
                                     onChange={e => setDataField('tender_docs_tabella_c_explicit', e.target.checked)}
                                   />
-                                  Tabella C espressamente prevista nei documenti iniziali di gara
+                                  Tabella C espressamente prevista nei documenti iniziali di gara (consigliato)
                                 </label>
                               </div>
                             </div>
                             <div>
                               <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted)', marginBottom: 4 }}>
-                                Motivazione scelta Tabella C nella determina a contrarre (Art. 5, c. 5 · obbligatoria)
+                                Motivazione scelta Tabella C nella determina a contrarre (Art. 5, c. 5 · consigliata)
                               </label>
                               <input
                                 type="text"
+                                maxLength={1000}
                                 value={data.tabella_c_motivation ?? ''}
                                 disabled={hasApprovedSal}
                                 onChange={e => setDataField('tabella_c_motivation', e.target.value)}
@@ -3861,16 +3896,27 @@ export default function CaseWizardV2() {
                                   width: '100%',
                                   padding: '8px 10px',
                                   borderRadius: 8,
-                                  border: (data.tabella_c_motivation ?? '').trim() ? '1px solid var(--color-border)' : '1.5px solid var(--color-border-warning, #f59e0b)',
+                                  border: '1px solid var(--color-border)',
                                   background: 'var(--color-bg-input)',
                                   color: 'var(--color-text-primary)',
                                   fontSize: 12.5,
                                   boxSizing: 'border-box',
                                 }}
                               />
-                              {!(data.tabella_c_motivation ?? '').trim() && (
-                                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--color-text-warning, #92400e)', marginTop: 4 }}>
-                                  Inserisci la motivazione nella determina a contrarre per procedere al Passo 3.
+                              {hasMissingDocs && (
+                                <div
+                                  style={{
+                                    marginTop: 6,
+                                    padding: '7px 10px',
+                                    borderRadius: 7,
+                                    background: 'var(--color-bg-info)',
+                                    border: '1px solid var(--color-border-info)',
+                                    color: 'var(--color-text-info)',
+                                    fontSize: 11.5,
+                                    lineHeight: 1.4,
+                                  }}
+                                >
+                                  <strong>Nota:</strong> questi campi documentali non incidono sul calcolo e non bloccano il passaggio al Passo 3 (puoi procedere anche per simulazioni). Per la conformità formale ex Art. 5, c. 5 e per completarne la stampa nel Report PDF è consigliato compilarli.
                                 </div>
                               )}
                               <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
@@ -3878,7 +3924,8 @@ export default function CaseWizardV2() {
                               </div>
                             </div>
                           </div>
-                        )}
+                          )
+                        })()}
                       </div>
                       {id && method === 'tabella_c' && (
                         <WorksCmeEditor

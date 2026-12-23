@@ -96,8 +96,10 @@ trivy-scan-all: ## Scansiona le immagini Docker per tutte le severità e salva i
 	done; \
 	echo "=== Report completi in $(TRIVY_OUTPUT)/ ==="
 
-OMLX_API_KEY ?= 1234
-OMLX_MODEL   ?= gemma-4-E4B-it-oQ4e-mtp
+OMLX_URL     ?= http://host.docker.internal:9379/v1
+OMLX_MODEL   ?= gemma4-e4b
+OMLX_API_KEY ?=
+ENABLE_OSV   ?= 1
 
 .PHONY: review review-security review-dry review-pr
 
@@ -125,8 +127,10 @@ review-security: ## Controllo deterministico CVE, segreti e misconfigurazioni (T
 review: review-security ## Code review AI + controllo sicurezza/CVE in locale (senza toccare GitHub)
 	docker run --rm \
 		-v "$(CURDIR):/repo:ro" \
-		-e OMLX_API_KEY="$(OMLX_API_KEY)" \
+		-e OMLX_URL="$(OMLX_URL)" \
 		-e OMLX_MODEL="$(OMLX_MODEL)" \
+		-e ENABLE_OSV="$(ENABLE_OSV)" \
+		$(if $(OMLX_API_KEY),-e OMLX_API_KEY="$(OMLX_API_KEY)") \
 		local-pr-review --local
 
 review-dry: review-security ## Anteprima della review + controllo sicurezza/CVE sulla PR aperta su GitHub
@@ -135,8 +139,10 @@ review-dry: review-security ## Anteprima della review + controllo sicurezza/CVE 
 	docker run --rm \
 		-v "$(CURDIR):/repo:ro" \
 		-e GITHUB_TOKEN="$$TOKEN" \
-		-e OMLX_API_KEY="$(OMLX_API_KEY)" \
+		-e OMLX_URL="$(OMLX_URL)" \
 		-e OMLX_MODEL="$(OMLX_MODEL)" \
+		-e ENABLE_OSV="$(ENABLE_OSV)" \
+		$(if $(OMLX_API_KEY),-e OMLX_API_KEY="$(OMLX_API_KEY)") \
 		local-pr-review --dry-run
 
 review-pr: review-security ## Pubblica la review AI sulla PR aperta su GitHub (con pre-check sicurezza/CVE locale)
@@ -145,6 +151,8 @@ review-pr: review-security ## Pubblica la review AI sulla PR aperta su GitHub (c
 	docker run --rm \
 		-v "$(CURDIR):/repo:ro" \
 		-e GITHUB_TOKEN="$$TOKEN" \
-		-e OMLX_API_KEY="$(OMLX_API_KEY)" \
+		-e OMLX_URL="$(OMLX_URL)" \
 		-e OMLX_MODEL="$(OMLX_MODEL)" \
+		-e ENABLE_OSV="$(ENABLE_OSV)" \
+		$(if $(OMLX_API_KEY),-e OMLX_API_KEY="$(OMLX_API_KEY)") \
 		local-pr-review

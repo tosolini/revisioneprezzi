@@ -308,6 +308,9 @@ def test_tabella_c_api_lifecycle_amounts_and_immutability(client, db):
                 "works_pre_tol": False,
                 "works_calculation_method": "tabella_c",
                 "tabella_c_motivation": "Det. a contrarre n. 42/2026",
+                "determina_reference": "Det. a contrarre n. 42 del 15/01/2026",
+                "clause_reference": "Art. 28 CSA",
+                "tender_docs_tabella_c_explicit": True,
                 "tol_selections": [
                     {"code": tol_a, "weight": 47.0},
                     {"code": tol_b, "weight": 50.0},
@@ -543,7 +546,7 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
         assert r_case.status_code in (200, 201)
         case_id = r_case.json()["id"]
 
-        # Blocco wizard step >= 3 senza motivazione determina o con TOL weight == 0
+        # Campi documentali Art. 5, c. 5 non bloccanti ai fini del calcolo (HTTP 200)
         r_no_mot = client.put(
             f"/api/v1/cases/{case_id}/wizard-v2",
             json={
@@ -559,8 +562,9 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
                 "base_period": "2026-01-01",
             },
         )
-        assert r_no_mot.status_code == 400
+        assert r_no_mot.status_code == 200
 
+        # Peso TOL == 0 resta bloccato in Tabella C (impatta il calcolo)
         r_zero_wt = client.put(
             f"/api/v1/cases/{case_id}/wizard-v2",
             json={
@@ -569,6 +573,9 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
                 "works_pre_tol": False,
                 "works_calculation_method": "tabella_c",
                 "tabella_c_motivation": "Det. 1/2026",
+                "determina_reference": "Det. 1 del 10/01/2026",
+                "clause_reference": "Art. 12 CSA",
+                "tender_docs_tabella_c_explicit": True,
                 "tol_selections": [
                     {"code": tol_a, "weight": 100.0},
                     {"code": tol_b, "weight": 0.0},
@@ -578,6 +585,60 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
             },
         )
         assert r_zero_wt.status_code == 400
+
+        # Verifica che anche con campi documentali parziali/vuoti il salvataggio resti ammesso
+        base_tab_c_payload = {
+            "current_step": 3,
+            "contract_type": "works",
+            "works_pre_tol": False,
+            "works_calculation_method": "tabella_c",
+            "tabella_c_motivation": "Det. 1/2026",
+            "determina_reference": "Det. 1 del 10/01/2026",
+            "clause_reference": "Art. 12 CSA",
+            "tender_docs_tabella_c_explicit": True,
+            "tol_selections": [
+                {"code": tol_a, "weight": 80.0},
+                {"code": tol_b, "weight": 20.0},
+            ],
+            "amount": 100000.0,
+            "base_period": "2026-01-01",
+        }
+        assert (
+            client.put(
+                f"/api/v1/cases/{case_id}/wizard-v2",
+                json={**base_tab_c_payload, "determina_reference": "   "},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.put(
+                f"/api/v1/cases/{case_id}/wizard-v2",
+                json={**base_tab_c_payload, "tender_docs_tabella_c_explicit": False},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.put(
+                f"/api/v1/cases/{case_id}/wizard-v2",
+                json={**base_tab_c_payload, "clause_reference": ""},
+            ).status_code
+            == 200
+        )
+        # Validazione boundary: oltre max_length=255 restituisce 422 (evita DataError 500)
+        assert (
+            client.put(
+                f"/api/v1/cases/{case_id}/wizard-v2",
+                json={**base_tab_c_payload, "clause_reference": "A" * 256},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.put(
+                f"/api/v1/cases/{case_id}/wizard-v2",
+                json={**base_tab_c_payload, "determina_reference": "D" * 256},
+            ).status_code
+            == 422
+        )
 
         # Preview XLSX parse
         xlsx_bytes = _make_minimal_xlsx([
@@ -656,6 +717,8 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
                     "works_calculation_method": "tabella_c",
                     "tabella_c_motivation": "Opere stradali e strutturali sfasate",
                     "determina_reference": "Det. 99/2026",
+                    "clause_reference": "Art. 31 CSA",
+                    "tender_docs_tabella_c_explicit": True,
                     "base_works_amount": 100000.0,
                     "safety_costs_psc": 10000.0,
                     "tender_discount_percent": 10.0,
@@ -747,6 +810,7 @@ def test_tabella_c_cme_psc_cumulative_sal_and_report_separation(client, db):
         assert r_rep.status_code == 200
         secs = {s["title"]: s["data"] for s in r_rep.json()["sections"]}
         assert secs["Dati Contratto"]["determina_reference"] == "Det. 99/2026"
+        assert secs["Dati Contratto"]["clause_reference"] == "Art. 31 CSA"
         assert len(secs["Indici ISTAT"]["project_components"]) == 2
         assert len(secs["Indici ISTAT"]["components"]) == 1
         assert secs["Indici ISTAT"]["components"][0]["series_id"] == s_a
@@ -794,6 +858,9 @@ def test_tabella_c_allegato_i3_and_manual_weights_flag(client, db):
                     "works_pre_tol": False,
                     "works_calculation_method": "tabella_c",
                     "tabella_c_motivation": "Det. Allegato I.3",
+                    "determina_reference": "Det. I.3/2026",
+                    "clause_reference": "Art. 15 CSA",
+                    "tender_docs_tabella_c_explicit": True,
                     "allegato_i3_enabled": True,
                     "allegato_i3_max_term_month": "2026-02-01",
                     "tol_selections": [{"code": tol_a, "weight": 100.0}],

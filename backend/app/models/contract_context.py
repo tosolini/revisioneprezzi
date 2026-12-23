@@ -32,6 +32,7 @@ class ContractContext(Base):
     psc_allocation_method: Mapped[str | None] = mapped_column(String(32))
     project_weight_basis: Mapped[str | None] = mapped_column(String(32))
     determina_reference: Mapped[str | None] = mapped_column(String(255))
+    clause_reference: Mapped[str | None] = mapped_column(String(255))
     allegato_i3_max_term_month: Mapped[date | None] = mapped_column(Date)
     monitoring_cadence: Mapped[str | None] = mapped_column(String(24))
     notes: Mapped[str | None] = mapped_column(String(500))

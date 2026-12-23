@@ -71,10 +71,11 @@ export default function WorksSalChart({
 
   const threshold = typeof thresholdPercent === 'number' && thresholdPercent > 0 ? thresholdPercent : 3
 
-  const { timelineMonths, monthlySeriesMap, salSpans, yMin, yMax, ticks } = useMemo(() => {
+  const { timelineMonths, monthlySeriesMap, salSpans, missingProjectSeriesCount, yMin, yMax, ticks } = useMemo(() => {
     const valMap = new Map<string, number>()
     const baseYm = awardBasePeriod ? awardBasePeriod.slice(0, 7) : doneSals[0]?.base_period?.slice(0, 7)
     if (baseYm) valMap.set(baseYm, 100.0)
+    let missingProjPts = 0
 
     const spans: Array<{
       sal: WorksSalItem
@@ -85,9 +86,14 @@ export default function WorksSalChart({
     }> = []
 
     doneSals.forEach((sal, idx) => {
-      const pts =
-        sal.result?.sal_detail?.project_synthetic_monthly_points ??
-        sal.result?.sal_detail?.synthetic_monthly_points
+      const isTabC = sal.calculation_method === 'tabella_c'
+      const pts = isTabC
+        ? sal.result?.sal_detail?.project_synthetic_monthly_points
+        : (sal.result?.sal_detail?.project_synthetic_monthly_points ??
+          sal.result?.sal_detail?.synthetic_monthly_points)
+      if (isTabC && (!Array.isArray(pts) || pts.length === 0)) {
+        missingProjPts += 1
+      }
       if (Array.isArray(pts)) {
         for (const p of pts) {
           const ym = String(p?.period || '').slice(0, 7)
@@ -136,6 +142,7 @@ export default function WorksSalChart({
       timelineMonths: months,
       monthlySeriesMap: valMap,
       salSpans: spans,
+      missingProjectSeriesCount: missingProjPts,
       yMin: min,
       yMax: max,
       ticks: t,
@@ -338,6 +345,24 @@ export default function WorksSalChart({
           )
         })}
       </svg>
+
+      {missingProjectSeriesCount > 0 && (
+        <div
+          style={{
+            marginTop: 8,
+            padding: '6px 10px',
+            borderRadius: 6,
+            background: 'var(--color-bg-warning, #fffbeb)',
+            border: '1px solid var(--color-border-warning, #f59e0b)',
+            color: 'var(--color-text-warning, #92400e)',
+            fontSize: 11,
+          }}
+        >
+          {missingProjectSeriesCount === 1
+            ? '1 SAL Tabella C non dispone dei punti mensili dell’indice di progetto IS (ricalcola il SAL per tracciarlo nella curva continua senza mescolare punti ISSAL).'
+            : `${missingProjectSeriesCount} SAL Tabella C non dispongono dei punti mensili dell’indice di progetto IS (ricalcola i SAL per tracciarli nella curva continua senza mescolare punti ISSAL).`}
+        </div>
+      )}
 
       {hoveredSpan && (
         <div

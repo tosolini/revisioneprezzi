@@ -324,7 +324,11 @@ export default function SalTolBreakdownInput({
   }
 
   const handleUseProjectWeights = () => {
-    if (disabled) return
+    if (disabled || cmeCatalog.length > 0) return
+    const confirmed = window.confirm(
+      'Attenzione (Tabella C, p. 1, lett. d-e): l’indice specifico ISSAL deve essere calcolato sulle sole lavorazioni effettivamente rendicontate nel SAL ai prezzi a base di gara al netto della sicurezza.\n\nVuoi comunque copiare i pesi globali di progetto come stima manuale provvisoria?',
+    )
+    if (!confirmed) return
     onChange({
       ...synced,
       mode: 'weights',
@@ -533,23 +537,25 @@ export default function SalTolBreakdownInput({
           >
             Stima manuale (%)
           </button>
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={handleUseProjectWeights}
-            style={{
-              padding: '4px 9px',
-              borderRadius: 7,
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: disabled ? 'not-allowed' : 'pointer',
-              border: '1px solid var(--color-border)',
-              background: 'var(--color-bg-card)',
-              color: 'var(--color-text-secondary)',
-            }}
-          >
-            Usa pesi progetto
-          </button>
+          {cmeCatalog.length === 0 && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={handleUseProjectWeights}
+              style={{
+                padding: '4px 9px',
+                borderRadius: 7,
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: disabled ? 'not-allowed' : 'pointer',
+                border: '1px solid var(--color-border)',
+                background: 'var(--color-bg-card)',
+                color: 'var(--color-text-secondary)',
+              }}
+            >
+              Copia pesi progetto (stima manuale)
+            </button>
+          )}
         </div>
       </div>
 
