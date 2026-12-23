@@ -985,6 +985,11 @@ const ReportV2View: React.FC<ReportV2ViewProps> = ({ reportData, activeCycleLabe
                 <strong>Estremi determina a contrarre / gara:</strong> {data.determina_reference}
               </div>
             )}
+            {data.clause_reference && (
+              <div style={{ marginTop: 4 }}>
+                <strong>Riferimento clausola contrattuale:</strong> {data.clause_reference}
+              </div>
+            )}
             {data.tabella_c_motivation && (
               <div style={{ marginTop: 4 }}>
                 <strong>Motivazione determina a contrarre:</strong> {data.tabella_c_motivation}

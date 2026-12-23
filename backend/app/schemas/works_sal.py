@@ -238,6 +238,7 @@ class WorksSalSummary(BaseModel):
     psc_allocation_method: str | None = None
     project_weight_basis: str | None = None
     determina_reference: str | None = None
+    clause_reference: str | None = None
     allegato_i3_max_term_month: date | None = None
     monitoring_cadence: str | None = None
     has_cme_items: bool = False

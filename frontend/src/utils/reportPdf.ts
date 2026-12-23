@@ -376,9 +376,10 @@ function renderNormative(d: AnyRecord): AnyRecord[] {
   });
   if (d.works_calculation_method === 'tabella_c') {
     const detRef = d.determina_reference ? ` Estremi determina: ${str(d.determina_reference)}.` : '';
+    const clauseRef = d.clause_reference ? ` Clausola contrattuale: ${str(d.clause_reference)}.` : '';
     const i3Ref = d.allegato_i3_max_term_month ? ` Base 100 Allegato I.3: ${String(d.allegato_i3_max_term_month).slice(0, 7)}.` : '';
     out.push({
-      text: `Metodologia alternativa Tabella C (Art. 5, c. 5): verifica attivazione su IS progetto (tutte le TOL, incluse <= 4%) e liquidazione su ISSAL specifico (netto sicurezza).${detRef}${d.tabella_c_motivation ? ` Motivazione determina: ${str(d.tabella_c_motivation)}.` : ''}${i3Ref}`,
+      text: `Metodologia alternativa Tabella C (Art. 5, c. 5): verifica attivazione su IS progetto (tutte le TOL, incluse <= 4%) e liquidazione su ISSAL specifico (netto sicurezza).${detRef}${clauseRef}${d.tabella_c_motivation ? ` Motivazione determina: ${str(d.tabella_c_motivation)}.` : ''}${i3Ref}`,
       style: 'info',
       margin: [0, 4, 0, 6],
     });

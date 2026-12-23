@@ -163,6 +163,10 @@ def generate_report_v2(
             (contract.determina_reference if contract else None)
             or v2_state.get("determina_reference")
         ),
+        "clause_reference": (
+            (contract.clause_reference if contract else None)
+            or v2_state.get("clause_reference")
+        ),
         "monitoring_cadence": (
             (contract.monitoring_cadence if contract else None)
             or v2_state.get("monitoring_cadence")
@@ -647,6 +651,7 @@ def generate_report_v2(
             ),
             "tabella_c_motivation": works_sal_summary.get("tabella_c_motivation"),
             "determina_reference": works_sal_summary.get("determina_reference"),
+            "clause_reference": works_sal_summary.get("clause_reference"),
             "active_variant": active_var_info,
             "award_base_period": award_dt.isoformat() if award_dt else base_period_val,
             "synthetic_index_base": 100.0 if comp_weights else None,
@@ -891,6 +896,9 @@ def generate_report_v2(
             "determina_reference": (
                 contract_data["determina_reference"] if contract_type == "works" else None
             ),
+            "clause_reference": (
+                contract_data["clause_reference"] if contract_type == "works" else None
+            ),
             "monitoring_cadence": (
                 contract_data["monitoring_cadence"] if contract_type == "works" else None
             ),
@@ -943,6 +951,10 @@ def generate_report_v2(
                 "determina_reference": (
                     active_res.get("determina_reference")
                     or works_sal_summary.get("determina_reference")
+                ),
+                "clause_reference": (
+                    active_res.get("clause_reference")
+                    or works_sal_summary.get("clause_reference")
                 ),
                 "allegato_i3_max_term_month": (
                     active_res.get("allegato_i3_max_term_month")

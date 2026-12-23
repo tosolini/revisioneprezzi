@@ -460,6 +460,9 @@ def test_variants_with_tabella_c_qualitative_and_issal_breakdown(client, db):
                     "works_pre_tol": False,
                     "works_calculation_method": "tabella_c",
                     "tabella_c_motivation": "Det. 7/2026",
+                    "determina_reference": "Det. 7 del 05/01/2026",
+                    "clause_reference": "Art. 20 CSA",
+                    "tender_docs_tabella_c_explicit": True,
                     "tol_selections": [
                         {"code": tol_a, "weight": 70.0},
                         {"code": tol_b, "weight": 30.0},

@@ -121,6 +121,13 @@ def resolve_works_context(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
     determina_reference = (
         str(raw_det).strip() if isinstance(raw_det, str) and raw_det.strip() else None
     )
+    raw_clause = (
+        (contract.clause_reference if contract else None)
+        or state.get("clause_reference")
+    )
+    clause_reference = (
+        str(raw_clause).strip() if isinstance(raw_clause, str) and raw_clause.strip() else None
+    )
 
     original_award_base = _parse_iso_month(state.get("base_period")) or _parse_iso_month(
         state.get("award_date")
@@ -284,6 +291,7 @@ def resolve_works_context(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
         "works_calculation_method": works_calc_method,
         "tabella_c_motivation": tabella_c_motivation,
         "determina_reference": determina_reference,
+        "clause_reference": clause_reference,
         "base_works_amount": base_works_amount,
         "safety_costs_psc": safety_costs_psc,
         "tender_discount_percent": tender_discount_percent,
@@ -802,6 +810,7 @@ def _build_sal_snapshot(
             "works_calculation_method": ctx["works_calculation_method"],
             "tabella_c_motivation": ctx["tabella_c_motivation"],
             "determina_reference": ctx.get("determina_reference"),
+        "clause_reference": ctx.get("clause_reference"),
             "base_works_amount": ctx.get("base_works_amount"),
             "safety_costs_psc": ctx.get("safety_costs_psc"),
             "tender_discount_percent": ctx.get("tender_discount_percent"),
@@ -1035,6 +1044,7 @@ def list_sals_with_summary(db: Session, case_id: uuid.UUID) -> dict[str, Any]:
         "psc_allocation_method": ctx.get("psc_allocation_method"),
         "project_weight_basis": ctx.get("project_weight_basis"),
         "determina_reference": ctx.get("determina_reference"),
+        "clause_reference": ctx.get("clause_reference"),
         "allegato_i3_max_term_month": (
             ctx["allegato_i3_max_term_month"].isoformat()
             if ctx.get("allegato_i3_max_term_month")
